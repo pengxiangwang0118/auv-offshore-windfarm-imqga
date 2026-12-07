@@ -5,7 +5,7 @@ Strictly decoupled & 100% relative paths: reads exclusively from
 ../02_Experiment_Data/windfarm_experiment_data.npz and windfarm_results_30runs.csv,
 and writes the three primary figures to ../01_Paper_Figures/:
   - fig1_windfarm_path_comparison (.pdf, .png @ 600 dpi)
-  - fig2_pareto_and_convergence   (.pdf, .png @ 600 dpi, horizontal 1x2, 6 MO algos, Median + IQR)
+  - fig2_pareto_and_convergence   (.pdf, .png @ 600 dpi, horizontal 1x2, 5 MO algos, Median + IQR)
   - fig3_ablation_and_boxplots    (.pdf, .png @ 600 dpi, clean 5-panel layout: 2 top + 3 bottom)
 """
 
@@ -192,18 +192,15 @@ def plot_fig1(data, out_dir: Path):
 
     p_as = sample_polyline(data["path_astar"], step=2.5)
     p_ns = sample_polyline(data["path_nsga2"], step=2.5)
-    p_nr = sample_polyline(data["path_nsga2_ref"], step=2.5)
     p_mp = sample_polyline(data["path_mopso"], step=2.5)
     p_im = sample_polyline(data["path_imqga"], step=2.5)
 
     ax.plot(p_as[:, 0], p_as[:, 1], color="#374151", ls="--", lw=1.30, marker="s", ms=3.2,
             mfc="#374151", mec="white", mew=0.4, markevery=(0.03, 0.14), zorder=4.0)
-    ax.plot(p_ns[:, 0], p_ns[:, 1], color="#6A51A3", ls="-.", lw=1.35, marker="^", ms=3.8,
-            mfc="#6A51A3", mec="white", mew=0.4, markevery=(0.06, 0.14), zorder=4.1)
-    ax.plot(p_nr[:, 0], p_nr[:, 1], color="#0D9488", ls=(0, (4.0, 1.5, 1.0, 1.5)), lw=1.45, marker="v", ms=3.8,
-            mfc="#0D9488", mec="white", mew=0.4, markevery=(0.09, 0.14), zorder=4.2)
-    ax.plot(p_mp[:, 0], p_mp[:, 1], color="#D97706", ls=(0, (2.2, 1.5)), lw=1.40, marker="D", ms=3.3,
-            mfc="#D97706", mec="white", mew=0.4, markevery=(0.12, 0.14), zorder=4.3)
+    ax.plot(p_ns[:, 0], p_ns[:, 1], color="#6A51A3", ls="-.", lw=1.40, marker="^", ms=3.8,
+            mfc="#6A51A3", mec="white", mew=0.4, markevery=(0.07, 0.14), zorder=4.1)
+    ax.plot(p_mp[:, 0], p_mp[:, 1], color="#D97706", ls=(0, (2.2, 1.5)), lw=1.45, marker="D", ms=3.4,
+            mfc="#D97706", mec="white", mew=0.4, markevery=(0.11, 0.14), zorder=4.2)
     ax.plot(p_im[:, 0], p_im[:, 1], color="#C0392B", ls="-", lw=2.35, marker="o", ms=4.1,
             mfc="#C0392B", mec="white", mew=0.55, markevery=(0.05, 0.145), zorder=5.0)
 
@@ -223,9 +220,8 @@ def plot_fig1(data, out_dir: Path):
         Line2D([0], [0], marker="o", color="none", mfc="#15803D", mec="white", mew=0.8, ms=7.0, label="Start"),
         Line2D([0], [0], marker="*", color="none", mfc="#1F4E79", mec="white", mew=0.55, ms=11.0, label="Goal"),
         Line2D([0], [0], color="#374151", ls="--", lw=1.30, marker="s", ms=3.3, mfc="#374151", mec="white", mew=0.4, label="A*"),
-        Line2D([0], [0], color="#6A51A3", ls="-.", lw=1.35, marker="^", ms=3.8, mfc="#6A51A3", mec="white", mew=0.4, label="NSGA-II"),
-        Line2D([0], [0], color="#0D9488", ls=(0, (4.0, 1.5, 1.0, 1.5)), lw=1.45, marker="v", ms=3.8, mfc="#0D9488", mec="white", mew=0.4, label="NSGA-II+Refine"),
-        Line2D([0], [0], color="#D97706", ls=(0, (2.2, 1.5)), lw=1.40, marker="D", ms=3.4, mfc="#D97706", mec="white", mew=0.4, label="MOPSO"),
+        Line2D([0], [0], color="#6A51A3", ls="-.", lw=1.40, marker="^", ms=3.8, mfc="#6A51A3", mec="white", mew=0.4, label="NSGA-II"),
+        Line2D([0], [0], color="#D97706", ls=(0, (2.2, 1.5)), lw=1.45, marker="D", ms=3.4, mfc="#D97706", mec="white", mew=0.4, label="MOPSO"),
         Line2D([0], [0], color="#C0392B", ls="-", lw=2.30, marker="o", ms=4.1, mfc="#C0392B", mec="white", mew=0.55, label="IMQGA"),
     ]
     env_handles = [
@@ -239,7 +235,7 @@ def plot_fig1(data, out_dir: Path):
     handlers = {_TurbineProxy: HandlerTurbine(), _ShoalProxy: HandlerShoal(), _SubstationProxy: HandlerSubstation()}
 
     leg1 = ax.legend(handles=algo_handles, loc="lower center", bbox_to_anchor=(0.53, 1.072),
-                     ncol=7, frameon=False, fontsize=8.0, handlelength=1.40, handletextpad=0.28, columnspacing=0.48, borderaxespad=0.0)
+                     ncol=6, frameon=False, fontsize=8.4, handlelength=1.55, handletextpad=0.35, columnspacing=0.72, borderaxespad=0.0)
     ax.add_artist(leg1)
     leg2 = ax.legend(handles=env_handles, labels=env_labels, handler_map=handlers,
                      loc="lower center", bbox_to_anchor=(0.53, 1.010),
@@ -254,13 +250,12 @@ def plot_fig1(data, out_dir: Path):
 
 
 # ==============================================================================
-# Figure 2: 3D Pareto Front (Median-HV Runs) & 6-Algorithm HV Convergence (Median + IQR)
+# Figure 2: 3D Pareto Front (Median-HV Runs) & 5-Algorithm HV Convergence (Median + IQR)
 # ==============================================================================
 
 def plot_fig2(data, out_dir: Path):
     astar_m = json.loads(str(data["astar_metrics_json"]))
     f_ns = data["front_nsga2"]
-    f_nr = data["front_nsga2_ref"]
     f_mp = data["front_mopso"]
     f_im = data["front_imqga"]
 
@@ -269,11 +264,10 @@ def plot_fig2(data, out_dir: Path):
     ax1 = fig.add_subplot(1, 2, 1, projection="3d")
     ax2 = fig.add_subplot(1, 2, 2)
 
-    # Panel (a): 3D Pareto fronts of the four MO baselines (median-HV runs) + single-objective A* reference
+    # Panel (a): 3D Pareto fronts of the three MO main algorithms (median-HV runs) + single-objective A* reference
     ax1.set_facecolor("white")
-    ax1.scatter(f_mp[:, 0], f_mp[:, 1], f_mp[:, 2], c="#D97706", marker="D", s=22, alpha=0.55, label="MOPSO")
-    ax1.scatter(f_ns[:, 0], f_ns[:, 1], f_ns[:, 2], c="#6A51A3", marker="^", s=24, alpha=0.58, label="NSGA-II")
-    ax1.scatter(f_nr[:, 0], f_nr[:, 1], f_nr[:, 2], c="#0D9488", marker="v", s=24, alpha=0.65, label="NSGA-II+Refine")
+    ax1.scatter(f_mp[:, 0], f_mp[:, 1], f_mp[:, 2], c="#D97706", marker="D", s=24, alpha=0.58, label="MOPSO")
+    ax1.scatter(f_ns[:, 0], f_ns[:, 1], f_ns[:, 2], c="#6A51A3", marker="^", s=26, alpha=0.65, label="NSGA-II")
     ax1.scatter(f_im[:, 0], f_im[:, 1], f_im[:, 2], c="#C0392B", marker="o", s=34, edgecolors="white", linewidths=0.4, alpha=0.94, label="IMQGA (Proposed)")
     ax1.scatter([astar_m["L"]], [astar_m["E_drag_kJ"]], [astar_m["R"]],
                 c="#374151", marker="s", s=58, edgecolors="white", linewidths=0.6, label="A* (Single-obj.)", zorder=10)
@@ -290,17 +284,16 @@ def plot_fig2(data, out_dir: Path):
     ax1.legend(loc="upper left", frameon=False, fontsize=8.2, handletextpad=0.3)
     ax1.set_title("(a) Median-HV Pareto Fronts & A* Reference", fontsize=10.3, pad=6)
 
-    # Panel (b): ALL 6 multi-objective algorithms with Median + IQR (25%-75%) shaded bands
+    # Panel (b): ALL 5 multi-objective algorithms with Median + IQR (25%-75%) shaded bands
     nfe = data["nfe_grid"]
     curves = [
         ("IMQGA (Proposed)", data["hv_imqga"], "#C0392B", "-", "o", 2.2),
         ("IMQGA-noRefine", data["hv_imqga_noref"], "#1F4E79", "--", "v", 1.5),
         ("QGA-Base", data["hv_qgabase"], "#64748B", ":", "x", 1.4),
-        ("NSGA-II+Refine", data["hv_nsga2_ref"], "#0D9488", (0, (3, 1.2, 1, 1.2)), "s", 1.5),
-        ("NSGA-II", data["hv_nsga2"], "#6A51A3", "-.", "^", 1.4),
-        ("MOPSO", data["hv_mopso"], "#D97706", (0, (2.0, 1.4)), "D", 1.4),
+        ("NSGA-II", data["hv_nsga2"], "#6A51A3", "-.", "^", 1.5),
+        ("MOPSO", data["hv_mopso"], "#D97706", (0, (2.0, 1.4)), "D", 1.5),
     ]
-    shaded_algos = ("IMQGA (Proposed)", "NSGA-II+Refine", "MOPSO")
+    shaded_algos = ("IMQGA (Proposed)", "NSGA-II", "MOPSO")
     ymax_plot = 0.0
     for label, mat, col, ls, mk, lw in curves:
         med = np.median(mat, axis=0)
@@ -345,9 +338,9 @@ def plot_fig2(data, out_dir: Path):
 
 def plot_fig3(df_raw, data, out_dir: Path):
     astar_m = json.loads(str(data["astar_metrics_json"]))
-    order = ["NSGA-II", "NSGA-II+Refine", "MOPSO", "QGA-Base", "IMQGA-noRefine", "IMQGA"]
-    short_labels = ["NSGA-II", "NSGA-II\n+Refine", "MOPSO", "QGA-\nBase", "IMQGA\n-noRefine", "IMQGA"]
-    palette = ["#6A51A3", "#0D9488", "#D97706", "#64748B", "#1F4E79", "#C0392B"]
+    order = ["NSGA-II", "MOPSO", "QGA-Base", "IMQGA-noRefine", "IMQGA"]
+    short_labels = ["NSGA-II", "MOPSO", "QGA-\nBase", "IMQGA\n-noRefine", "IMQGA"]
+    palette = ["#6A51A3", "#D97706", "#64748B", "#1F4E79", "#C0392B"]
 
     fig = plt.figure(figsize=(12.2, 6.6), dpi=150)
     fig.patch.set_facecolor("white")
