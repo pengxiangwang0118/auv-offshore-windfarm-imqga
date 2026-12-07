@@ -1,29 +1,30 @@
 """
-Streamlined, First-Principles Shallow Offshore Wind Farm Multi-Objective Path Planning Benchmark (v5-A).
-Implements all peer-review corrections with zero redundancy, zero baseline weakening, and zero annealing leakage:
+Streamlined, First-Principles Shallow Offshore Wind Farm Multi-Objective Path Planning Benchmark (v5-B).
+Implements all peer-review P0/P1/P2 corrections:
   1. Analytic divergence-free current field via exact partial derivatives of a Gaussian
      stream-function eddy field Psi(x, y) on a 101x101 grid (dx = dy = 10 m), with explicit
      normalization coefficient `scale` and exact [v_min, v_max] exported.
   2. Exact Shapely continuous-boundary signed Euclidean distance field (401x401, res = 2.5 m),
      eliminating EDT pixel-center positive distance bias.
   3. High-resolution clamped cubic B-spline decoding (N_s = 250) and physically consistent
-     discrete curvature constraint kappa_k <= 1 / R_min (R_min = 45.0 m).
-  4. Unified decision variable bounds [25.0, 975.0] across initialization, Deb (2002) bounded
-     SBX (with defensive entry clipping), bounded Polynomial Mutation (eta_m = 20), and repair.
+     discrete curvature constraint kappa_k <= 1 / r_min (r_min = 45.0 m).
+  4. Unified decision variable bounds [25.0, 975.0] across corridor-guided uniform random
+     initialization, Deb (2002) bounded SBX (with defensive entry clipping), bounded
+     Polynomial Mutation (eta_m = 20), and 16-step EDF gradient repair.
   5. Fair SMPSO/OMOPSO-compliant MOPSO: domain boundary [25, 975] rebound damping (vel *= -0.5)
      BEFORE bounded polynomial mutation applied strictly to 15% of particles (6/40), followed
-     by EDF obstacle repair and 0.5x post-repair velocity damping.
-  6. Streamlined two-module IMQGA & strictly monotonic 3-variant ablation (unified tau = nfes / max_nfes,
-     unified sigma_exp = 55.0 * (1.0 - 0.80 * tau), unified lambda_step ~ U(0.40, 1.05)):
-       - QGA-Base       : fixed scalar three-state rotation angle (0.030 rad), random archive guide
-       - IMQGA-noRefine : + three-state dimension-wise adaptive quantum rotation gate & crowding-distance
-                            binary tournament guidance
-       - IMQGA          : + within-budget (last 400 NFEs) directional Pareto-front refinement
-     Runtime assertions verify exact MaxNFEs = 4000 and 0.000000 HV deviation for NFE <= 3600 between
-     IMQGA and IMQGA-noRefine.
-  7. Deterministic even-N lower-median representative run selection (index (N - 1) // 2 = 14 for N = 30),
-     scale-normalized archive duplicate filtering, Holm-Bonferroni correction (main K=2, ablation K=2),
-     and Rank-biserial effect sizes.
+     by EDF obstacle repair and 0.5x post-repair velocity damping; unbounded boundary crowding
+     distance capped at 1.2 * max_finite identically to IMQGA.
+  6. Complete 2x2 factorial ablation (QGA-Base, IMQGA-noRefine, QGA-Base+Refine, IMQGA; K=3)
+     plus equal-budget NSGA-II+Refine verification (front-3600 NSGA-II + last-400 refinement).
+     Runtime assertions verify exact MaxNFEs = 4000 and 0.000000 HV deviation for NFE <= 3600
+     between (IMQGA vs IMQGA-noRefine), (QGA-Base+Refine vs QGA-Base), and (NSGA-II+Refine vs NSGA-II).
+  7. Orthodox multi-objective evaluation paradigm (front-level HV, IGD, low-HV count <0.50,
+     HV SD/IQR + within-run entropy-TOPSIS compromise physical objectives L, E_drag, R; no
+     cross-algorithm 4x3 secondary TOPSIS ranking).
+  8. Cross-scenario generalization benchmark S2_headwind (start=(920, 900) -> goal=(65, 80),
+     strong headwind against the NE background current) across the 4 main algorithms (30 runs,
+     Holm-Bonferroni K=2).
 """
 
 import argparse
@@ -41,7 +42,7 @@ from shapely import affinity, contains_xy, points as shp_points, distance as shp
 
 
 # ==============================================================================
-# 1. Realistic 1000 m x 1000 m Shallow Offshore Wind Farm Environment
+# 1. Realistic 1000 m x 1000 m Shallow Offshore Wind Farm Environment (S1 & S2)
 # ==============================================================================
 
 def make_irregular_shoal(cx, cy, a, b, angle_deg, rng, n_verts=48):
@@ -66,11 +67,18 @@ def make_rotated_rect(cx, cy, w, h, angle_deg):
     return affinity.translate(affinity.rotate(base, angle_deg, origin=(0.0, 0.0)), xoff=cx, yoff=cy)
 
 
-def build_windfarm_environment():
+def build_windfarm_environment(scenario="S1_following"):
     rng = np.random.default_rng(20261206)
     domain = np.array([0.0, 1000.0, 0.0, 1000.0])
-    start = np.array([65.0, 80.0])
-    goal = np.array([920.0, 900.0])
+    if scenario == "S1_following":
+        start = np.array([65.0, 80.0])
+        goal = np.array([920.0, 900.0])
+    elif scenario == "S2_headwind":
+        start = np.array([920.0, 900.0])
+        goal = np.array([65.0, 80.0])
+    else:
+        raise ValueError(f"Unknown scenario: {scenario}")
+
     safety_margin = 15.0
     discrete_delta = 3.0  # unified hard clearance = 18.0 m
 
@@ -97,10 +105,6 @@ def build_windfarm_environment():
     substations = [make_rotated_rect(cx, cy, w, h, ang) for cx, cy, w, h, ang in substation_specs]
 
     # Exact analytic divergence-free ocean current field via Gaussian stream-function eddies
-    # Psi(x, y) = u0*y - v0*x + A_w*sin(k_w*x)*cos(k_w*y)
-    #             + sum_{i=1}^3 gamma_i * exp(-((x - x_i)^2 + (y - y_i)^2) / (2*sigma_i^2))
-    # where u0 = 0.48, v0 = 0.40, A_w = 28.0, k_w = pi/1000.
-    # U = dPsi/dy, V = -dPsi/dx  ==>  dU/dx + dV/dy == 0 identically everywhere.
     x = np.linspace(0.0, 1000.0, 101)
     y = np.linspace(0.0, 1000.0, 101)
     X, Y = np.meshgrid(x, y)
@@ -185,8 +189,8 @@ class WindFarmEvaluator:
         self.A = 0.05
         self.v_g = 2.0
         self.v_s_max = 2.8           # Maximum thruster water-relative speed constraint (m/s)
-        self.R_min = 45.0            # Minimum turning radius constraint (m)
-        self.kappa_max = 1.0 / 45.0  # Discrete curvature upper bound kappa_max = 1/R_min (m^-1)
+        self.r_min = 45.0            # Minimum turning radius constraint (m)
+        self.kappa_max = 1.0 / 45.0  # Discrete curvature upper bound kappa_max = 1/r_min (m^-1)
         self.alpha_risk = 0.045
         self.eval_counter = 0
 
@@ -468,6 +472,7 @@ def compute_igd(objs, ref_front, norm_min, norm_max):
 
 
 def entropy_topsis_select(objs):
+    """Within-run entropy-weighted TOPSIS compromise selection from a single Pareto front."""
     if len(objs) == 1:
         return 0, np.array([1.0])
     mn, mx = objs.min(axis=0), objs.max(axis=0)
@@ -482,35 +487,6 @@ def entropy_topsis_select(objs):
     d_m = np.linalg.norm(v - v.min(axis=0), axis=1)
     c = d_m / np.maximum(d_p + d_m, 1e-12)
     return int(np.argmax(c)), c
-
-
-def compute_topsis_3obj(decision_matrix):
-    """Compute 3-cost-objective TOPSIS closeness under entropy weights and equal weights.
-    decision_matrix: shape (m, 3) with columns [L, E_drag, R] (all cost-type, smaller is better).
-    Returns: (c_entropy, c_equal, w_entropy)
-    """
-    X = np.asarray(decision_matrix, dtype=float)
-    m = X.shape[0]
-    x_min = X.min(axis=0)
-    x_max = X.max(axis=0)
-    span = np.where(x_max - x_min > 1e-12, x_max - x_min, 1.0)
-    R_norm = (x_max - X) / span
-
-    col_sum = np.maximum(R_norm.sum(axis=0), 1e-12)
-    P = R_norm / col_sum
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ent = -np.sum(np.where(P > 0.0, P * np.log(P), 0.0), axis=0) / np.log(m)
-    d = np.maximum(1.0 - ent, 1e-12)
-    w_ent = d / d.sum()
-    w_eq = np.full(X.shape[1], 1.0 / X.shape[1], dtype=float)
-
-    def _closeness(w):
-        V = R_norm * w[None, :]
-        d_pos = np.linalg.norm(V - V.max(axis=0), axis=1)
-        d_neg = np.linalg.norm(V - V.min(axis=0), axis=1)
-        return d_neg / np.maximum(d_pos + d_neg, 1e-12)
-
-    return _closeness(w_ent), _closeness(w_eq), w_ent
 
 
 def holm_bonferroni(p_dict):
@@ -541,7 +517,7 @@ def rank_biserial_paired(diff):
 
 
 # ==============================================================================
-# 4. Algorithms (Unified Bounds [25, 975], Fair SMPSO MOPSO, Two-Module IMQGA)
+# 4. Algorithms (Unified Bounds [25, 975], Fair SMPSO MOPSO, 2x2 QGA, NSGA-II+Refine)
 # ==============================================================================
 
 def run_astar(ev):
@@ -596,7 +572,7 @@ def run_astar(ev):
 
 
 def _init_pop(ev, pop_size, rng):
-    """Unified uniform random initialization shared identically by ALL MO algorithms."""
+    """Unified corridor-guided uniform random initialization shared identically by ALL MO algorithms."""
     M = ev.n_wp
     t = np.linspace(0.0, 1.0, M + 2)[1:-1]
     base_x = ev.start[0] + t * (ev.goal[0] - ev.start[0])
@@ -698,10 +674,14 @@ def bounded_polynomial_mutation(offspring, rng, p_m, eta_m=20.0, xl=25.0, xu=975
     return x
 
 
-def run_nsga2(ev, seed, max_nfes=4000, pop_size=40):
-    """Vectorized canonical NSGA-II (Deb 2002 bounded SBX eta_c=15 + bounded PM eta_m=20 on [25, 975])."""
+def run_nsga2(ev, seed, max_nfes=4000, pop_size=40, use_local_refine=False):
+    """Vectorized canonical NSGA-II (Deb 2002 bounded SBX eta_c=15 + bounded PM eta_m=20 on [25, 975]).
+    When use_local_refine=True, runs canonical NSGA-II for the first 3600 NFEs and the identical
+    directional archive refinement for the last 400 NFEs (equal-budget verification).
+    """
     rng = np.random.default_rng(seed)
-    evo_budget = max_nfes
+    refine_budget = 400 if use_local_refine else 0
+    evo_budget = max_nfes - refine_budget
 
     pop = _init_pop(ev, pop_size, rng)
     objs, cv = ev.evaluate_batch(pop)
@@ -754,12 +734,16 @@ def run_nsga2(ev, seed, max_nfes=4000, pop_size=40):
         if nfes % 400 == 0 or nfes >= evo_budget:
             hv_hist.append((nfes, arch_obj.copy()))
 
+    if use_local_refine and nfes < max_nfes:
+        arch_wp, arch_obj, nfes = run_directional_archive_refine(ev, rng, arch_wp, arch_obj, nfes, max_nfes, hv_hist)
+
     return arch_wp, arch_obj, hv_hist, None
 
 
 def run_mopso(ev, seed, max_nfes=4000, pop_size=40):
     """Fair SMPSO/OMOPSO-compliant Crowding-roulette MOPSO:
       - Adaptive velocity clamping (65.0 -> 35.75 m/iter)
+      - Unbounded boundary crowding distance capped at 1.2 * max_finite (symmetric with IMQGA)
       - Domain boundary rebound damping (vel[hit_bnd] *= -0.5) on [25, 975] BEFORE turbulence
       - Bounded Polynomial Mutation (eta_m=20, p_m=1/D) restricted strictly to 15% of particles (6/40)
       - EDF obstacle repair followed by 0.5x velocity damping on repaired control points
@@ -784,7 +768,7 @@ def run_mopso(ev, seed, max_nfes=4000, pop_size=40):
 
         if len(arch_wp) > 0:
             cd = crowding_distance(arch_obj, np.arange(len(arch_obj)))
-            cd_fin = np.where(np.isfinite(cd), cd, np.max(cd[np.isfinite(cd)]) * 2.0 if np.any(np.isfinite(cd)) else 1.0)
+            cd_fin = np.where(np.isfinite(cd), cd, np.max(cd[np.isfinite(cd)]) * 1.2 if np.any(np.isfinite(cd)) else 1.0)
             probs = (cd_fin + 1e-6) / np.sum(cd_fin + 1e-6)
             gbest = arch_wp[rng.choice(len(arch_wp), size=pop_size, p=probs)]
         else:
@@ -831,17 +815,17 @@ def run_mopso(ev, seed, max_nfes=4000, pop_size=40):
 def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
                       use_adaptive_guided=True, use_local_refine=True):
     """
-    Streamlined two-module IMQGA & 3-variant progressive ablation hierarchy.
+    Two-module IMQGA & complete 2x2 factorial ablation hierarchy.
     ALL quantum variants share identical base skeleton:
       - tau = nfes / max_nfes
       - sigma_exp = 55.0 * (1.0 - 0.80 * tau)
       - lambda_step ~ U(0.40, 1.05)
-      - Three-state constrained dominance update (no redundant Q-NOT operator)
-    Variants:
-      - QGA-Base       : fixed scalar three-state rotation angle (0.030 rad), random archive guide
-      - IMQGA-noRefine : + three-state dimension-wise adaptive quantum rotation gate & crowding-distance
-                           binary tournament guidance
-      - IMQGA          : + within-budget directional Pareto-front refinement (last 400 NFEs: 3600 -> 4000)
+      - Three-state constrained dominance update
+    2x2 Variants:
+      - QGA-Base        (False, False): fixed scalar rotation angle (0.030 rad), random archive guide
+      - IMQGA-noRefine  (True,  False): + three-state dimension-wise adaptive quantum rotation gate & crowding tournament
+      - QGA-Base+Refine (False, True) : + within-budget directional Pareto-front refinement (last 400 NFEs)
+      - IMQGA           (True,  True) : both modules combined
     """
     rng = np.random.default_rng(seed)
     refine_budget = 400 if use_local_refine else 0
@@ -932,7 +916,195 @@ def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
 
 
 # ==============================================================================
-# 5. Main Benchmark Execution (Paired Seeds, Full Verification & Data Export)
+# 5. Helper for Paired Wilcoxon & Summary Construction
+# ==============================================================================
+
+def _paired_wilcoxon_and_rb(df_raw, col, name_a, name_b):
+    sub_a = df_raw[df_raw["Algorithm"] == name_a].sort_values("Seed")
+    sub_b = df_raw[df_raw["Algorithm"] == name_b].sort_values("Seed")
+    x = sub_a[col].values
+    y = sub_b[col].values
+    mask = np.isfinite(x) & np.isfinite(y)
+    diff = x[mask] - y[mask]
+    if len(diff) == 0 or np.all(np.abs(diff) < 1e-12):
+        return 1.0, 0.0
+    pval = float(wilcoxon(diff, alternative="two-sided").pvalue)
+    rb = rank_biserial_paired(diff)
+    return pval, rb
+
+
+def _build_astar_summary_row(m_astar):
+    return {
+        "Algorithm": "A*",
+        "Feasible_Rate_%": 100.0,
+        "Arch_Mean": np.nan,
+        "HV_Mean": np.nan, "HV_Std": np.nan, "HV_Median": np.nan, "HV_IQR": np.nan, "HV_Min": np.nan,
+        "HV100_Mean": np.nan,
+        "IGD_Mean": np.nan, "IGD_Std": np.nan, "IGD_Median": np.nan, "IGD_IQR": np.nan, "IGD100_Mean": np.nan,
+        "Length_Mean_m": round(float(m_astar["L"]), 2), "Length_Std_m": np.nan,
+        "E_drag_Mean_kJ": round(float(m_astar["E_drag_kJ"]), 2), "E_drag_Std_kJ": np.nan,
+        "Risk_Mean": round(float(m_astar["R"]), 4), "Risk_Std": np.nan,
+        "Trap_Count_HVlt05": np.nan,
+        "Avg_Time_s": np.nan,
+        "p_HV_raw": np.nan, "p_IGD_raw": np.nan,
+        "p_HV": np.nan, "p_IGD": np.nan, "p_HV100": np.nan,
+        "p_E_drag_kJ": np.nan, "p_Risk_R": np.nan,
+        "r_HV": np.nan, "r_IGD": np.nan,
+    }
+
+
+# ==============================================================================
+# 6. S2 Headwind-Dominant Cross-Scenario Generalization Runner
+# ==============================================================================
+
+def run_s2_headwind_benchmark(seeds, max_nfes=4000):
+    print("\n" + "=" * 78)
+    print("=== S2 HEADWIND-DOMINANT CROSS-SCENARIO GENERALIZATION (920,900 -> 65,80) ===")
+    print("=" * 78)
+    domain, start, goal, safety_margin, discrete_delta, turbines, shoals, substations, X, Y, U, V, _ = build_windfarm_environment("S2_headwind")
+    ev = WindFarmEvaluator(domain, start, goal, safety_margin, discrete_delta, turbines, shoals, substations, X, Y, U, V)
+
+    d_start = float(ev.edf_interp([[start[1], start[0]]])[0])
+    d_goal = float(ev.edf_interp([[goal[1], goal[0]]])[0])
+    print(f"  S2 Start clearance = {d_start:.2f} m, Goal clearance = {d_goal:.2f} m (req >= {ev.req_clearance:.1f} m)")
+    assert d_start >= ev.req_clearance and d_goal >= ev.req_clearance, "S2 start/goal violates clearance!"
+
+    path_astar = run_astar(ev)
+    m_astar = ev.evaluate_single_polyline_exact(path_astar, is_piecewise_grid=True)
+    print(
+        f"  S2 A* (2.5m Exact EDF): L={m_astar['L']:.2f} m | E_drag={m_astar['E_drag_kJ']:.2f} kJ | "
+        f"R={m_astar['R']:.4f} | max_vr={m_astar['max_vr']:.2f} m/s | min_obs={m_astar['min_obs']:.2f} m"
+    )
+    assert m_astar["max_vr"] <= ev.v_s_max + 1e-6, f"S2 A* max_vr={m_astar['max_vr']:.3f} exceeds v_s_max={ev.v_s_max}"
+
+    algo_specs = [
+        ("NSGA-II", lambda s: run_nsga2(ev, s, max_nfes=max_nfes, use_local_refine=False)),
+        ("MOPSO", lambda s: run_mopso(ev, s, max_nfes=max_nfes)),
+        ("IMQGA", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=True, use_local_refine=True)),
+    ]
+
+    n_runs = len(seeds)
+    all_results = {name: [] for name, _ in algo_specs}
+    all_pareto_pool = []
+    algo_timings = {}
+
+    for name, fn in algo_specs:
+        ta = time.time()
+        for s in seeds:
+            ev.reset_counter()
+            arch_wp, arch_obj, hv_hist, _ = fn(s)
+            assert ev.eval_counter == max_nfes, f"S2 budget mismatch for {name} seed {s}: {ev.eval_counter} != {max_nfes}"
+            all_results[name].append((s, arch_wp, arch_obj, hv_hist))
+            if len(arch_obj) > 0:
+                all_pareto_pool.append(arch_obj)
+        dt_algo = time.time() - ta
+        algo_timings[name] = dt_algo / n_runs
+        print(f"  Completed S2 {name:<12s} ({n_runs} runs x {max_nfes} NFEs, verified) in {dt_algo:.2f} s ({dt_algo/n_runs:.3f} s/run)")
+
+    pool_obj = np.vstack(all_pareto_pool)
+    norm_min = pool_obj.min(axis=0)
+    norm_max_98 = np.percentile(pool_obj, 98, axis=0)
+    norm_max_100 = pool_obj.max(axis=0)
+    ref_pt = np.array([1.1, 1.1, 1.1])
+    _, ref_front = update_archive(
+        np.empty((0, 1, 2)), np.empty((0, 3)),
+        np.zeros((len(pool_obj), 1, 2)), pool_obj, np.zeros(len(pool_obj)), max_size=200
+    )
+
+    raw_rows = []
+    for name, _ in algo_specs:
+        for s, arch_wp, arch_obj, _ in all_results[name]:
+            feas = len(arch_obj) > 0
+            hv_val = compute_hv_3d(arch_obj, ref_pt, norm_min, norm_max_98) if feas else 0.0
+            hv_100 = compute_hv_3d(arch_obj, ref_pt, norm_min, norm_max_100) if feas else 0.0
+            igd_val = compute_igd(arch_obj, ref_front, norm_min, norm_max_98) if feas else np.nan
+            igd_100 = compute_igd(arch_obj, ref_front, norm_min, norm_max_100) if feas else np.nan
+            if feas:
+                knee_i, _ = entropy_topsis_select(arch_obj)
+                best_obj = arch_obj[knee_i]
+            else:
+                best_obj = np.array([np.nan, np.nan, np.nan])
+            raw_rows.append({
+                "Algorithm": name, "Seed": s, "Feasible": int(feas), "Archive_Size": len(arch_obj),
+                "HV": hv_val, "HV_100": hv_100, "IGD": igd_val, "IGD_100": igd_100,
+                "Length_m": float(best_obj[0]), "E_drag_kJ": float(best_obj[1]), "Risk_R": float(best_obj[2]),
+            })
+    df_s2_raw = pd.DataFrame(raw_rows)
+
+    main_baselines = ["NSGA-II", "MOPSO"]  # K = 2
+    stat_cols = ["HV", "IGD", "HV_100", "IGD_100", "E_drag_kJ", "Risk_R"]
+    p_raw = {m: {} for m in stat_cols}
+    p_holm = {m: {} for m in stat_cols}
+    rb_eff = {m: {} for m in ["HV", "IGD"]}
+    for col in stat_cols:
+        raw_fam = {}
+        for nm in main_baselines:
+            pv, rb = _paired_wilcoxon_and_rb(df_s2_raw, col, "IMQGA", nm)
+            raw_fam[nm] = pv
+            if col in rb_eff:
+                rb_eff[col][nm] = rb
+        adj_fam = holm_bonferroni(raw_fam)
+        p_raw[col].update(raw_fam)
+        p_holm[col].update(adj_fam)
+
+    summary_rows = [_build_astar_summary_row(m_astar)]
+    for name, _ in algo_specs:
+        sub = df_s2_raw[df_s2_raw["Algorithm"] == name]
+        hv_q25, hv_q75 = np.percentile(sub["HV"], [25, 75])
+        igd_q25, igd_q75 = np.percentile(sub["IGD"].dropna(), [25, 75])
+        row = {
+            "Algorithm": name,
+            "Feasible_Rate_%": round(100.0 * sub["Feasible"].mean(), 1),
+            "Arch_Mean": round(sub["Archive_Size"].mean(), 1),
+            "HV_Mean": round(sub["HV"].mean(), 4),
+            "HV_Std": round(sub["HV"].std(ddof=1), 4),
+            "HV_Median": round(float(sub["HV"].median()), 4),
+            "HV_IQR": round(float(hv_q75 - hv_q25), 4),
+            "HV_Min": round(float(sub["HV"].min()), 4),
+            "HV100_Mean": round(sub["HV_100"].mean(), 4),
+            "IGD_Mean": round(sub["IGD"].mean(), 4),
+            "IGD_Std": round(sub["IGD"].std(ddof=1), 4),
+            "IGD_Median": round(float(sub["IGD"].median()), 4),
+            "IGD_IQR": round(float(igd_q75 - igd_q25), 4),
+            "IGD100_Mean": round(sub["IGD_100"].mean(), 4),
+            "Length_Mean_m": round(sub["Length_m"].mean(), 2),
+            "Length_Std_m": round(sub["Length_m"].std(ddof=1), 2),
+            "E_drag_Mean_kJ": round(sub["E_drag_kJ"].mean(), 2),
+            "E_drag_Std_kJ": round(sub["E_drag_kJ"].std(ddof=1), 2),
+            "Risk_Mean": round(sub["Risk_R"].mean(), 4),
+            "Risk_Std": round(sub["Risk_R"].std(ddof=1), 4),
+            "Trap_Count_HVlt05": int((sub["HV"] < 0.50).sum()),
+            "Avg_Time_s": round(algo_timings[name], 3),
+        }
+        if name != "IMQGA":
+            row["p_HV_raw"] = float(f"{p_raw['HV'][name]:.3e}")
+            row["p_IGD_raw"] = float(f"{p_raw['IGD'][name]:.3e}")
+            row["p_HV"] = float(f"{p_holm['HV'][name]:.3e}")
+            row["p_IGD"] = float(f"{p_holm['IGD'][name]:.3e}")
+            row["p_HV100"] = float(f"{p_holm['HV_100'][name]:.3e}")
+            row["p_E_drag_kJ"] = float(f"{p_holm['E_drag_kJ'][name]:.3e}")
+            row["p_Risk_R"] = float(f"{p_holm['Risk_R'][name]:.3e}")
+            row["r_HV"] = round(float(rb_eff["HV"][name]), 4)
+            row["r_IGD"] = round(float(rb_eff["IGD"][name]), 4)
+        else:
+            row["p_HV_raw"] = row["p_IGD_raw"] = np.nan
+            row["p_HV"] = row["p_IGD"] = row["p_HV100"] = np.nan
+            row["p_E_drag_kJ"] = row["p_Risk_R"] = np.nan
+            row["r_HV"] = row["r_IGD"] = np.nan
+        summary_rows.append(row)
+
+    df_s2_summary = pd.DataFrame(summary_rows)
+    cols_show = [
+        "Algorithm", "Feasible_Rate_%", "Arch_Mean", "HV_Mean", "HV_Std", "HV_Median", "HV_IQR",
+        "IGD_Mean", "Length_Mean_m", "E_drag_Mean_kJ", "Risk_Mean", "Trap_Count_HVlt05", "p_HV", "p_IGD", "r_HV", "r_IGD"
+    ]
+    print(f"\n=== S2 HEADWIND {n_runs}-RUN STATISTICAL SUMMARY (Holm-Bonferroni K=2) ===")
+    print(df_s2_summary[cols_show].to_string(index=False))
+    return df_s2_summary, df_s2_raw, m_astar
+
+
+# ==============================================================================
+# 7. Main Benchmark Execution (S1 + 2x2 Ablation + NSGA-II+Refine + S2 Headwind)
 # ==============================================================================
 
 def main():
@@ -943,17 +1115,17 @@ def main():
     args = parser.parse_args()
 
     t0 = time.time()
-    domain, start, goal, safety_margin, discrete_delta, turbines, shoals, substations, X, Y, U, V, current_scale = build_windfarm_environment()
+    domain, start, goal, safety_margin, discrete_delta, turbines, shoals, substations, X, Y, U, V, current_scale = build_windfarm_environment("S1_following")
     ev = WindFarmEvaluator(domain, start, goal, safety_margin, discrete_delta, turbines, shoals, substations, X, Y, U, V)
 
     speed_grid = np.hypot(U, V)
     print(f"=== Analytic Divergence-Free Current Field (Gaussian Stream-Function Eddies): |v_c| in [{speed_grid.min():.5f}, {speed_grid.max():.5f}] m/s | scale={current_scale:.6f} ===")
-    print(f"=== Exact-Boundary EDF (401x401, res=2.5 m) | Unified Clearance = {ev.req_clearance:.1f} m | N_s = {ev.n_eval} | R_min = {ev.R_min:.1f} m | Bounds = [{ev.xl:.0f}, {ev.xu:.0f}] m ===")
+    print(f"=== Exact-Boundary EDF (401x401, res=2.5 m) | Unified Clearance = {ev.req_clearance:.1f} m | N_s = {ev.n_eval} | r_min = {ev.r_min:.1f} m | Bounds = [{ev.xl:.0f}, {ev.xu:.0f}] m ===")
 
     path_astar = run_astar(ev)
     m_astar = ev.evaluate_single_polyline_exact(path_astar, is_piecewise_grid=True)
     print(
-        f"  A* (2.5m Exact EDF): L={m_astar['L']:.2f} m | E_drag={m_astar['E_drag_kJ']:.2f} kJ | "
+        f"  S1 A* (2.5m Exact EDF): L={m_astar['L']:.2f} m | E_drag={m_astar['E_drag_kJ']:.2f} kJ | "
         f"R={m_astar['R']:.4f} | max_vr={m_astar['max_vr']:.2f} m/s | min_obs={m_astar['min_obs']:.2f} m (EDF={m_astar['edf_min_obs']:.2f} m)"
     )
 
@@ -962,10 +1134,12 @@ def main():
     seeds = list(range(1000, 1000 + n_runs))
 
     algo_specs = [
-        ("NSGA-II", lambda s: run_nsga2(ev, s, max_nfes=max_nfes)),
+        ("NSGA-II", lambda s: run_nsga2(ev, s, max_nfes=max_nfes, use_local_refine=False)),
+        ("NSGA-II+Refine", lambda s: run_nsga2(ev, s, max_nfes=max_nfes, use_local_refine=True)),
         ("MOPSO", lambda s: run_mopso(ev, s, max_nfes=max_nfes)),
         ("QGA-Base", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=False, use_local_refine=False)),
         ("IMQGA-noRefine", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=True, use_local_refine=False)),
+        ("QGA-Base+Refine", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=False, use_local_refine=True)),
         ("IMQGA", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=True, use_local_refine=True)),
     ]
 
@@ -987,11 +1161,11 @@ def main():
                 all_pareto_pool.append(arch_obj)
         dt_algo = time.time() - ta
         algo_timings[name] = dt_algo / n_runs
-        print(f"  Completed {name:<15s} ({n_runs} runs x {max_nfes} NFEs, verified) in {dt_algo:.2f} s ({dt_algo/n_runs:.3f} s/run)")
+        print(f"  Completed {name:<16s} ({n_runs} runs x {max_nfes} NFEs, verified) in {dt_algo:.2f} s ({dt_algo/n_runs:.3f} s/run)")
 
     print("\n=== QUANTUM ANGLE (theta) & EXPLOITATION PROBABILITY (a_j = sin^2 theta) DIAGNOSTICS ===")
     theta_summary = {}
-    for name in ["QGA-Base", "IMQGA-noRefine", "IMQGA"]:
+    for name in ["QGA-Base", "IMQGA-noRefine", "QGA-Base+Refine", "IMQGA"]:
         ds = theta_diags[name]
         if ds:
             e_th = float(np.mean([d["early"][0] for d in ds]))
@@ -1005,7 +1179,7 @@ def main():
                 "mid_theta": round(m_th, 4), "mid_a": round(m_a, 4),
                 "late_theta": round(l_th, 4), "late_a": round(l_a, 4),
             }
-            print(f"  {name:<15s} | Early(400): theta={e_th:.4f} rad, a={e_a:.4f} | Mid(2000): theta={m_th:.4f} rad, a={m_a:.4f} | Late(end): theta={l_th:.4f} rad, a={l_a:.4f}")
+            print(f"  {name:<16s} | Early(400): theta={e_th:.4f} rad, a={e_a:.4f} | Mid(2000): theta={m_th:.4f} rad, a={m_a:.4f} | Late(end): theta={l_th:.4f} rad, a={l_a:.4f}")
 
     pool_obj = np.vstack(all_pareto_pool)
     norm_min = pool_obj.min(axis=0)
@@ -1056,37 +1230,30 @@ def main():
 
         hv_curves[name] = hv_mat
         feas_entries = [e for e in run_entries if e[1] is not None]
-        # Deterministic even-N lower-median rule: sort by (HV, Seed) and take index (N - 1) // 2 (14 for N=30)
         feas_sorted = sorted(feas_entries, key=lambda e: (e[0], e[3]))
         rep = feas_sorted[(len(feas_sorted) - 1) // 2]
         rep_paths[name] = ev.decode_batch(rep[1][None, :, :])[0]
         rep_fronts[name] = rep[2]
         rep_seeds[name] = rep[3]
 
-    # Verify zero annealing-progress leakage before NFE=3600
+    # Verify zero annealing-progress leakage before NFE=3600 across ALL 3 pairs
     pre_mask = nfe_grid <= 3600
     diff_imqga_noref = float(np.max(np.abs(hv_curves["IMQGA"][:, pre_mask] - hv_curves["IMQGA-noRefine"][:, pre_mask])))
+    diff_qbref_qb = float(np.max(np.abs(hv_curves["QGA-Base+Refine"][:, pre_mask] - hv_curves["QGA-Base"][:, pre_mask])))
+    diff_nsref_ns = float(np.max(np.abs(hv_curves["NSGA-II+Refine"][:, pre_mask] - hv_curves["NSGA-II"][:, pre_mask])))
     print(f"\n=== ZERO-LEAKAGE CHECK (NFE <= 3600) ===")
-    print(f"  max |HV(IMQGA) - HV(IMQGA-noRefine)|   = {diff_imqga_noref:.6f}")
+    print(f"  max |HV(IMQGA) - HV(IMQGA-noRefine)|      = {diff_imqga_noref:.6f}")
+    print(f"  max |HV(QGA-Base+Refine) - HV(QGA-Base)|  = {diff_qbref_qb:.6f}")
+    print(f"  max |HV(NSGA-II+Refine) - HV(NSGA-II)|    = {diff_nsref_ns:.6f}")
     assert diff_imqga_noref == 0.0, f"Leakage detected between IMQGA and IMQGA-noRefine: {diff_imqga_noref}"
+    assert diff_qbref_qb == 0.0, f"Leakage detected between QGA-Base+Refine and QGA-Base: {diff_qbref_qb}"
+    assert diff_nsref_ns == 0.0, f"Leakage detected between NSGA-II+Refine and NSGA-II: {diff_nsref_ns}"
 
     df_raw = pd.DataFrame(raw_rows)
 
-    def paired_wilcoxon_and_rb(col, name_a, name_b):
-        sub_a = df_raw[df_raw["Algorithm"] == name_a].sort_values("Seed")
-        sub_b = df_raw[df_raw["Algorithm"] == name_b].sort_values("Seed")
-        x = sub_a[col].values
-        y = sub_b[col].values
-        mask = np.isfinite(x) & np.isfinite(y)
-        diff = x[mask] - y[mask]
-        if len(diff) == 0 or np.all(np.abs(diff) < 1e-12):
-            return 1.0, 0.0
-        pval = float(wilcoxon(diff, alternative="two-sided").pvalue)
-        rb = rank_biserial_paired(diff)
-        return pval, rb
-
-    main_baselines = ["NSGA-II", "MOPSO"]                          # K = 2
-    ablation_baselines = ["QGA-Base", "IMQGA-noRefine"]            # K = 2
+    main_baselines = ["NSGA-II", "MOPSO"]                                   # K = 2
+    ablation_baselines = ["QGA-Base", "IMQGA-noRefine", "QGA-Base+Refine"]  # K = 3
+    aux_baselines = ["NSGA-II+Refine"]                                      # Auxiliary equal-budget check (raw p)
 
     stat_cols = ["HV", "IGD", "HV_100", "IGD_100", "E_drag_kJ", "Risk_R"]
     p_raw = {m: {} for m in stat_cols}
@@ -1096,20 +1263,30 @@ def main():
         for fam in [main_baselines, ablation_baselines]:
             raw_fam = {}
             for nm in fam:
-                pv, rb = paired_wilcoxon_and_rb(col, "IMQGA", nm)
+                pv, rb = _paired_wilcoxon_and_rb(df_raw, col, "IMQGA", nm)
                 raw_fam[nm] = pv
                 if col in rb_eff:
                     rb_eff[col][nm] = rb
             adj_fam = holm_bonferroni(raw_fam)
             p_raw[col].update(raw_fam)
             p_holm[col].update(adj_fam)
+        for nm in aux_baselines:
+            pv, rb = _paired_wilcoxon_and_rb(df_raw, col, "IMQGA", nm)
+            p_raw[col][nm] = pv
+            p_holm[col][nm] = np.nan  # Not part of main K=2 or ablation K=3 Holm families
+            if col in rb_eff:
+                rb_eff[col][nm] = rb
 
     pairwise_specs = [
         ("IMQGA-noRefine", "QGA-Base"),
+        ("QGA-Base+Refine", "QGA-Base"),
         ("IMQGA", "IMQGA-noRefine"),
+        ("IMQGA", "QGA-Base+Refine"),
         ("IMQGA", "QGA-Base"),
         ("IMQGA", "NSGA-II"),
         ("IMQGA", "MOPSO"),
+        ("IMQGA", "NSGA-II+Refine"),
+        ("NSGA-II+Refine", "NSGA-II"),
         ("IMQGA-noRefine", "NSGA-II"),
     ]
     pairwise_rows = []
@@ -1118,7 +1295,7 @@ def main():
         for col in ["HV", "IGD", "HV_100", "Length_m", "E_drag_kJ", "Risk_R"]:
             ma = df_raw.loc[df_raw["Algorithm"] == na, col].mean()
             mb = df_raw.loc[df_raw["Algorithm"] == nb, col].mean()
-            pv, rb = paired_wilcoxon_and_rb(col, na, nb)
+            pv, rb = _paired_wilcoxon_and_rb(df_raw, col, na, nb)
             row_pw[f"diff_{col}"] = round(float(ma - mb), 4)
             row_pw[f"p_{col}"] = float(f"{pv:.3e}")
             if col in ("HV", "IGD"):
@@ -1126,7 +1303,7 @@ def main():
         pairwise_rows.append(row_pw)
     df_pairwise = pd.DataFrame(pairwise_rows)
 
-    summary_rows = []
+    summary_rows = [_build_astar_summary_row(m_astar)]
     for name, _ in algo_specs:
         sub = df_raw[df_raw["Algorithm"] == name]
         hv_q25, hv_q75 = np.percentile(sub["HV"], [25, 75])
@@ -1158,11 +1335,11 @@ def main():
         if name != "IMQGA":
             row["p_HV_raw"] = float(f"{p_raw['HV'][name]:.3e}")
             row["p_IGD_raw"] = float(f"{p_raw['IGD'][name]:.3e}")
-            row["p_HV"] = float(f"{p_holm['HV'][name]:.3e}")
-            row["p_IGD"] = float(f"{p_holm['IGD'][name]:.3e}")
-            row["p_HV100"] = float(f"{p_holm['HV_100'][name]:.3e}")
-            row["p_E_drag_kJ"] = float(f"{p_holm['E_drag_kJ'][name]:.3e}")
-            row["p_Risk_R"] = float(f"{p_holm['Risk_R'][name]:.3e}")
+            row["p_HV"] = float(f"{p_holm['HV'][name]:.3e}") if np.isfinite(p_holm["HV"][name]) else np.nan
+            row["p_IGD"] = float(f"{p_holm['IGD'][name]:.3e}") if np.isfinite(p_holm["IGD"][name]) else np.nan
+            row["p_HV100"] = float(f"{p_holm['HV_100'][name]:.3e}") if np.isfinite(p_holm["HV_100"][name]) else np.nan
+            row["p_E_drag_kJ"] = float(f"{p_holm['E_drag_kJ'][name]:.3e}") if np.isfinite(p_holm["E_drag_kJ"][name]) else np.nan
+            row["p_Risk_R"] = float(f"{p_holm['Risk_R'][name]:.3e}") if np.isfinite(p_holm["Risk_R"][name]) else np.nan
             row["r_HV"] = round(float(rb_eff["HV"][name]), 4)
             row["r_IGD"] = round(float(rb_eff["IGD"][name]), 4)
         else:
@@ -1172,88 +1349,33 @@ def main():
             row["r_HV"] = row["r_IGD"] = np.nan
         summary_rows.append(row)
 
-    # --- 3-Objective Decision-Level TOPSIS Evaluation (4x3 Matrix: A* + 3 Main MO Algorithms) ---
-    topsis_algos = ["A*", "NSGA-II", "MOPSO", "IMQGA"]
-    topsis_mat = []
-    for nm in topsis_algos:
-        if nm == "A*":
-            topsis_mat.append([float(m_astar["L"]), float(m_astar["E_drag_kJ"]), float(m_astar["R"])])
-        else:
-            sub_t = df_raw[df_raw["Algorithm"] == nm]
-            topsis_mat.append([float(sub_t["Length_m"].mean()), float(sub_t["E_drag_kJ"].mean()), float(sub_t["Risk_R"].mean())])
-    c_topsis_ent, c_topsis_eq, w_topsis_ent = compute_topsis_3obj(topsis_mat)
-    topsis_ent_map = {nm: round(float(val), 4) for nm, val in zip(topsis_algos, c_topsis_ent)}
-    topsis_eq_map = {nm: round(float(val), 4) for nm, val in zip(topsis_algos, c_topsis_eq)}
-    w_L_ent, w_E_ent, w_R_ent = [round(float(v), 4) for v in w_topsis_ent]
-    topsis_main_payload = {
-        "algorithms": topsis_algos,
-        "weights_entropy": {"w_L": w_L_ent, "w_E": w_E_ent, "w_R": w_R_ent},
-        "TOPSIS_Entropy": topsis_ent_map,
-        "TOPSIS_Equal": topsis_eq_map,
-    }
-
-    # Prepend A* deterministic row and attach TOPSIS columns to summary_rows
-    astar_summary_row = {
-        "Algorithm": "A*",
-        "Feasible_Rate_%": 100.0,
-        "Arch_Mean": np.nan,
-        "HV_Mean": np.nan, "HV_Std": np.nan, "HV_Median": np.nan, "HV_IQR": np.nan, "HV_Min": np.nan,
-        "HV100_Mean": np.nan,
-        "IGD_Mean": np.nan, "IGD_Std": np.nan, "IGD_Median": np.nan, "IGD_IQR": np.nan, "IGD100_Mean": np.nan,
-        "Length_Mean_m": round(float(m_astar["L"]), 2), "Length_Std_m": np.nan,
-        "E_drag_Mean_kJ": round(float(m_astar["E_drag_kJ"]), 2), "E_drag_Std_kJ": np.nan,
-        "Risk_Mean": round(float(m_astar["R"]), 4), "Risk_Std": np.nan,
-        "Trap_Count_HVlt05": np.nan,
-        "Avg_Time_s": np.nan,
-        "p_HV_raw": np.nan, "p_IGD_raw": np.nan,
-        "p_HV": np.nan, "p_IGD": np.nan, "p_HV100": np.nan,
-        "p_E_drag_kJ": np.nan, "p_Risk_R": np.nan,
-        "r_HV": np.nan, "r_IGD": np.nan,
-    }
-    all_summary_rows = [astar_summary_row] + summary_rows
-    for row in all_summary_rows:
-        nm = row["Algorithm"]
-        if nm in topsis_ent_map:
-            row["TOPSIS_Entropy"] = topsis_ent_map[nm]
-            row["TOPSIS_Equal"] = topsis_eq_map[nm]
-            row["TOPSIS_w_L"] = w_L_ent
-            row["TOPSIS_w_E"] = w_E_ent
-            row["TOPSIS_w_R"] = w_R_ent
-        else:
-            row["TOPSIS_Entropy"] = np.nan
-            row["TOPSIS_Equal"] = np.nan
-            row["TOPSIS_w_L"] = np.nan
-            row["TOPSIS_w_E"] = np.nan
-            row["TOPSIS_w_R"] = np.nan
-
-    df_summary = pd.DataFrame(all_summary_rows)
-    print(f"\n=== v5-A {n_runs}-RUN STATISTICAL SUMMARY (MaxNFEs = {max_nfes}, N_s = {ev.n_eval}, R_min = {ev.R_min} m) ===")
+    df_summary = pd.DataFrame(summary_rows)
+    print(f"\n=== v5-B S1 {n_runs}-RUN STATISTICAL SUMMARY (MaxNFEs = {max_nfes}, N_s = {ev.n_eval}, r_min = {ev.r_min} m) ===")
     cols_show = [
         "Algorithm", "Arch_Mean", "HV_Mean", "HV_Std", "HV_Median", "HV_IQR", "HV_Min",
         "IGD_Mean", "IGD_Median", "Length_Mean_m", "E_drag_Mean_kJ", "Risk_Mean",
-        "TOPSIS_Entropy", "TOPSIS_Equal", "Trap_Count_HVlt05", "p_HV", "p_IGD"
+        "Trap_Count_HVlt05", "p_HV", "p_IGD", "r_HV", "r_IGD"
     ]
     print(df_summary[cols_show].to_string(index=False))
-    print(f"\n=== 3-OBJECTIVE TOPSIS WEIGHTS (4x3 MAIN MATRIX) ===")
-    print(f"  Entropy weights: w_L = {w_L_ent:.4f}, w_E = {w_E_ent:.4f}, w_R = {w_R_ent:.4f}")
-    for nm in topsis_algos:
-        print(f"  {nm:<15s} | TOPSIS_Entropy = {topsis_ent_map[nm]:.4f} | TOPSIS_Equal = {topsis_eq_map[nm]:.4f}")
 
-    print("\n=== v5-A PAIRWISE WILCOXON AUDIT (RAW TWO-SIDED p-VALUES & RANK-BISERIAL r) ===")
+    print("\n=== v5-B PAIRWISE WILCOXON AUDIT (RAW TWO-SIDED p-VALUES & RANK-BISERIAL r) ===")
     print(df_pairwise[["Algo_A", "Algo_B", "diff_HV", "p_HV", "r_HV", "diff_IGD", "p_IGD", "r_IGD", "p_E_drag_kJ", "p_Risk_R"]].to_string(index=False))
 
     rep_rows = []
-    print("\n=== v5-A REPRESENTATIVE PATHS EXACT SHAPELY AUDIT ===")
+    print("\n=== v5-B REPRESENTATIVE PATHS EXACT SHAPELY AUDIT ===")
     for name in ["A*", "NSGA-II", "MOPSO", "IMQGA"]:
         m = ev.evaluate_single_polyline_exact(rep_paths[name], is_piecewise_grid=(name == "A*"))
         rep_rows.append({"Algorithm": name, "Rep_Seed": rep_seeds[name], **m})
-        kappa_str = f"{m['max_kappa']:.4f} (R={m['min_turn_radius']:.1f}m)" if np.isfinite(m["max_kappa"]) else "N/A (45.0 deg)"
+        kappa_str = f"{m['max_kappa']:.4f} (r={m['min_turn_radius']:.1f}m)" if np.isfinite(m["max_kappa"]) else "N/A (45.0 deg)"
         print(
             f"  {name:<15s} (seed={str(rep_seeds[name]):<4s}) | L={m['L']:7.2f} m | E_drag={m['E_drag_kJ']:6.2f} kJ | R={m['R']:.4f} | "
             f"max_vr={m['max_vr']:.2f} m/s | kappa={kappa_str:<20s} | ds_max={m['ds_max']:5.2f} m | "
             f"min_obs={m['min_obs']:5.2f} m (EDF={m['edf_min_obs']:5.2f} m, bias={m['edf_bias']:+.2f} m)"
         )
     df_rep = pd.DataFrame(rep_rows)
+
+    # Run S2 headwind-dominant cross-scenario generalization benchmark
+    df_s2_summary, df_s2_raw, m_astar_s2 = run_s2_headwind_benchmark(seeds, max_nfes=max_nfes)
 
     if args.no_save:
         print(f"\n[Diagnostic mode: no files written] Total runtime: {time.time() - t0:.1f} s")
@@ -1274,10 +1396,10 @@ def main():
         npz_path, domain=domain, start=start, goal=goal, safety_margin=np.array(safety_margin),
         discrete_delta=np.array(discrete_delta), obstacles_json=np.array(json.dumps(poly_payload)),
         astar_metrics_json=np.array(json.dumps({k: (None if (isinstance(v, float) and np.isnan(v)) else v) for k, v in m_astar.items()})),
+        s2_astar_metrics_json=np.array(json.dumps({k: (None if (isinstance(v, float) and np.isnan(v)) else v) for k, v in m_astar_s2.items()})),
         current_speed_range=np.array([float(speed_grid.min()), float(speed_grid.max())]),
         current_scale=np.array(float(current_scale)),
         theta_diag_json=np.array(json.dumps(theta_summary)),
-        topsis_main_json=np.array(json.dumps(topsis_main_payload)),
         rep_seeds_json=np.array(json.dumps(rep_seeds)),
         X=X, Y=Y, U=U, V=V,
         path_astar=rep_paths["A*"], path_nsga2=rep_paths["NSGA-II"],
@@ -1286,28 +1408,35 @@ def main():
         front_mopso=rep_fronts["MOPSO"], front_imqga=rep_fronts["IMQGA"],
         nfe_grid=nfe_grid,
         hv_nsga2=hv_curves["NSGA-II"],
+        hv_nsga2_ref=hv_curves["NSGA-II+Refine"],
         hv_mopso=hv_curves["MOPSO"],
-        hv_qgabase=hv_curves["QGA-Base"], hv_imqga_noref=hv_curves["IMQGA-noRefine"],
+        hv_qgabase=hv_curves["QGA-Base"],
+        hv_qgabase_ref=hv_curves["QGA-Base+Refine"],
+        hv_imqga_noref=hv_curves["IMQGA-noRefine"],
         hv_imqga=hv_curves["IMQGA"],
     )
 
     xlsx_path = out_dir / "windfarm_experiment_results.xlsx"
     with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
         df_summary[df_summary["Algorithm"].isin(["A*", "NSGA-II", "MOPSO", "IMQGA"])].to_excel(writer, sheet_name="1_Main_Comparison_30Runs", index=False)
-        df_summary[df_summary["Algorithm"].isin(["QGA-Base", "IMQGA-noRefine", "IMQGA"])].to_excel(writer, sheet_name="2_Ablation_Study_30Runs", index=False)
+        df_summary[df_summary["Algorithm"].isin(["QGA-Base", "IMQGA-noRefine", "QGA-Base+Refine", "IMQGA"])].to_excel(writer, sheet_name="2_Ablation_2x2_30Runs", index=False)
+        df_summary[df_summary["Algorithm"].isin(["NSGA-II", "NSGA-II+Refine", "IMQGA"])].to_excel(writer, sheet_name="2a_NSGA2_Refine_Check", index=False)
         df_pairwise.to_excel(writer, sheet_name="2b_Pairwise_Wilcoxon_Audit", index=False)
         df_rep.to_excel(writer, sheet_name="3_Representative_Paths", index=False)
         df_raw.to_excel(writer, sheet_name="4_All_Raw_30Runs", index=False)
-        for sh, nm in [("5_Waypoints_Astar", "A*"), ("6_Waypoints_NSGA2", "NSGA-II"),
-                       ("7_Waypoints_MOPSO", "MOPSO"), ("8_Waypoints_IMQGA", "IMQGA")]:
+        df_s2_summary.to_excel(writer, sheet_name="5_S2_Headwind_Summary", index=False)
+        df_s2_raw.to_excel(writer, sheet_name="6_S2_Headwind_Raw_30Runs", index=False)
+        for sh, nm in [("7_Waypoints_Astar", "A*"), ("8_Waypoints_NSGA2", "NSGA-II"),
+                       ("9_Waypoints_MOPSO", "MOPSO"), ("10_Waypoints_IMQGA", "IMQGA")]:
             p = rep_paths[nm]
             pd.DataFrame({"Index": np.arange(len(p)), "X_m": np.round(p[:, 0], 3), "Y_m": np.round(p[:, 1], 3)}).to_excel(writer, sheet_name=sh, index=False)
 
     df_raw.to_csv(out_dir / "windfarm_results_30runs.csv", index=False)
     df_summary.to_csv(out_dir / "windfarm_summary_30runs.csv", index=False)
     df_pairwise.to_csv(out_dir / "windfarm_pairwise_wilcoxon.csv", index=False)
-    print(f"\nSaved all v5-A outputs to {out_dir}")
-    print(f"Total v5-A benchmark runtime: {time.time() - t0:.1f} s")
+    df_s2_summary.to_csv(out_dir / "windfarm_s2_summary_30runs.csv", index=False)
+    print(f"\nSaved all v5-B outputs to {out_dir}")
+    print(f"Total v5-B benchmark runtime: {time.time() - t0:.1f} s")
 
 
 if __name__ == "__main__":
