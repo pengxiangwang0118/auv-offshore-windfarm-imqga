@@ -1,12 +1,12 @@
 """
 Publication-Grade Figure Suite for Shallow Offshore Wind Farm Multi-Objective
-Path Planning Benchmark (v4 Rigorous).
+Path Planning Benchmark (v5-C).
 Strictly decoupled & 100% relative paths: reads exclusively from
 ../02_Experiment_Data/windfarm_experiment_data.npz and windfarm_results_30runs.csv,
 and writes the three primary figures to ../01_Paper_Figures/:
-  - fig1_windfarm_path_comparison (.pdf, .png @ 600 dpi)
-  - fig2_pareto_and_convergence   (.pdf, .png @ 600 dpi, horizontal 1x2)
-  - fig3_ablation_and_boxplots    (.pdf, .png @ 600 dpi, full-width 2x3)
+  - fig1_windfarm_path_comparison (.pdf, .png @ 600 dpi, 4 main trajectories)
+  - fig2_pareto_and_convergence   (.pdf, .png @ 600 dpi, 3 MO fronts + A*; 6 HV curves, Median + IQR, external legend)
+  - fig3_ablation_and_boxplots    (.pdf, .png @ 600 dpi, 6 algorithms, 5-panel layout: 2 top + 3 bottom)
 """
 
 import json
@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+from matplotlib.gridspec import GridSpec
 from matplotlib.patches import Polygon as MplPolygon, Circle, Patch
 from matplotlib.lines import Line2D
 from matplotlib.legend_handler import HandlerBase
@@ -115,7 +116,7 @@ def _add_shapely_boundary(ax, geom, **kwargs):
 
 
 # ==============================================================================
-# Figure 1: 2D Offshore Wind Farm Nautical-Chart Path Comparison
+# Figure 1: 2D Offshore Wind Farm Nautical-Chart Path Comparison (4 Main Paths)
 # ==============================================================================
 
 def plot_fig1(data, out_dir: Path):
@@ -145,7 +146,7 @@ def plot_fig1(data, out_dir: Path):
     divider = make_axes_locatable(ax)
     cax = divider.append_axes("right", size="3.8%", pad=0.10)
     cbar = fig.colorbar(cf, cax=cax, ticks=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
-    cbar.set_label(r"Current Speed $|\mathbf{v}_c|$ (m/s)", fontsize=10.5, labelpad=6)
+    cbar.set_label(r"Current Speed $|\mathbf{v}_c|$ ($\mathrm{m\cdot s^{-1}}$)", fontsize=10.5, labelpad=6)
     cbar.ax.set_ylim(0.0, 1.0)
     cbar.ax.tick_params(labelsize=9.5, direction="in", length=3.0, width=0.75)
     cbar.outline.set_linewidth(0.75)
@@ -190,18 +191,15 @@ def plot_fig1(data, out_dir: Path):
 
     p_as = sample_polyline(data["path_astar"], step=2.5)
     p_ns = sample_polyline(data["path_nsga2"], step=2.5)
-    p_nr = sample_polyline(data["path_nsga2_ref"], step=2.5)
     p_mp = sample_polyline(data["path_mopso"], step=2.5)
     p_im = sample_polyline(data["path_imqga"], step=2.5)
 
     ax.plot(p_as[:, 0], p_as[:, 1], color="#374151", ls="--", lw=1.30, marker="s", ms=3.2,
             mfc="#374151", mec="white", mew=0.4, markevery=(0.03, 0.14), zorder=4.0)
-    ax.plot(p_ns[:, 0], p_ns[:, 1], color="#6A51A3", ls="-.", lw=1.35, marker="^", ms=3.8,
-            mfc="#6A51A3", mec="white", mew=0.4, markevery=(0.06, 0.14), zorder=4.1)
-    ax.plot(p_nr[:, 0], p_nr[:, 1], color="#0D9488", ls=(0, (4.0, 1.5, 1.0, 1.5)), lw=1.45, marker="v", ms=3.8,
-            mfc="#0D9488", mec="white", mew=0.4, markevery=(0.09, 0.14), zorder=4.2)
-    ax.plot(p_mp[:, 0], p_mp[:, 1], color="#D97706", ls=(0, (2.2, 1.5)), lw=1.40, marker="D", ms=3.3,
-            mfc="#D97706", mec="white", mew=0.4, markevery=(0.12, 0.14), zorder=4.3)
+    ax.plot(p_ns[:, 0], p_ns[:, 1], color="#6A51A3", ls="-.", lw=1.40, marker="^", ms=3.8,
+            mfc="#6A51A3", mec="white", mew=0.4, markevery=(0.07, 0.14), zorder=4.1)
+    ax.plot(p_mp[:, 0], p_mp[:, 1], color="#D97706", ls=(0, (2.2, 1.5)), lw=1.45, marker="D", ms=3.4,
+            mfc="#D97706", mec="white", mew=0.4, markevery=(0.11, 0.14), zorder=4.2)
     ax.plot(p_im[:, 0], p_im[:, 1], color="#C0392B", ls="-", lw=2.35, marker="o", ms=4.1,
             mfc="#C0392B", mec="white", mew=0.55, markevery=(0.05, 0.145), zorder=5.0)
 
@@ -221,9 +219,8 @@ def plot_fig1(data, out_dir: Path):
         Line2D([0], [0], marker="o", color="none", mfc="#15803D", mec="white", mew=0.8, ms=7.0, label="Start"),
         Line2D([0], [0], marker="*", color="none", mfc="#1F4E79", mec="white", mew=0.55, ms=11.0, label="Goal"),
         Line2D([0], [0], color="#374151", ls="--", lw=1.30, marker="s", ms=3.3, mfc="#374151", mec="white", mew=0.4, label="A*"),
-        Line2D([0], [0], color="#6A51A3", ls="-.", lw=1.35, marker="^", ms=3.8, mfc="#6A51A3", mec="white", mew=0.4, label="NSGA-II"),
-        Line2D([0], [0], color="#0D9488", ls=(0, (4.0, 1.5, 1.0, 1.5)), lw=1.45, marker="v", ms=3.8, mfc="#0D9488", mec="white", mew=0.4, label="NSGA-II+Refine"),
-        Line2D([0], [0], color="#D97706", ls=(0, (2.2, 1.5)), lw=1.40, marker="D", ms=3.4, mfc="#D97706", mec="white", mew=0.4, label="MOPSO"),
+        Line2D([0], [0], color="#6A51A3", ls="-.", lw=1.40, marker="^", ms=3.8, mfc="#6A51A3", mec="white", mew=0.4, label="NSGA-II"),
+        Line2D([0], [0], color="#D97706", ls=(0, (2.2, 1.5)), lw=1.45, marker="D", ms=3.4, mfc="#D97706", mec="white", mew=0.4, label="MOPSO"),
         Line2D([0], [0], color="#C0392B", ls="-", lw=2.30, marker="o", ms=4.1, mfc="#C0392B", mec="white", mew=0.55, label="IMQGA"),
     ]
     env_handles = [
@@ -237,7 +234,7 @@ def plot_fig1(data, out_dir: Path):
     handlers = {_TurbineProxy: HandlerTurbine(), _ShoalProxy: HandlerShoal(), _SubstationProxy: HandlerSubstation()}
 
     leg1 = ax.legend(handles=algo_handles, loc="lower center", bbox_to_anchor=(0.53, 1.072),
-                     ncol=7, frameon=False, fontsize=8.0, handlelength=1.40, handletextpad=0.28, columnspacing=0.48, borderaxespad=0.0)
+                     ncol=6, frameon=False, fontsize=8.4, handlelength=1.55, handletextpad=0.35, columnspacing=0.72, borderaxespad=0.0)
     ax.add_artist(leg1)
     leg2 = ax.legend(handles=env_handles, labels=env_labels, handler_map=handlers,
                      loc="lower center", bbox_to_anchor=(0.53, 1.010),
@@ -252,26 +249,24 @@ def plot_fig1(data, out_dir: Path):
 
 
 # ==============================================================================
-# Figure 2: 3D Pareto Front & Full 7-Algorithm HV Convergence Curves
+# Figure 2: 3D Pareto Front (3 MO + A*) & 6-Algorithm HV Convergence (Median + IQR)
 # ==============================================================================
 
 def plot_fig2(data, out_dir: Path):
     astar_m = json.loads(str(data["astar_metrics_json"]))
     f_ns = data["front_nsga2"]
-    f_nr = data["front_nsga2_ref"]
     f_mp = data["front_mopso"]
     f_im = data["front_imqga"]
 
-    fig = plt.figure(figsize=(11.0, 4.5), dpi=150)
+    fig = plt.figure(figsize=(11.4, 5.1), dpi=150)
     fig.patch.set_facecolor("white")
     ax1 = fig.add_subplot(1, 2, 1, projection="3d")
     ax2 = fig.add_subplot(1, 2, 2)
 
-    # Panel (a): 3D Pareto front with 50 m Path Length ticks (eliminates bottom-left tick crowding)
+    # Panel (a): 3D Pareto fronts of the 3 MO main algorithms (median-HV runs) + single-objective A* reference
     ax1.set_facecolor("white")
-    ax1.scatter(f_mp[:, 0], f_mp[:, 1], f_mp[:, 2], c="#D97706", marker="D", s=22, alpha=0.55, label="MOPSO")
-    ax1.scatter(f_ns[:, 0], f_ns[:, 1], f_ns[:, 2], c="#6A51A3", marker="^", s=24, alpha=0.58, label="NSGA-II")
-    ax1.scatter(f_nr[:, 0], f_nr[:, 1], f_nr[:, 2], c="#0D9488", marker="v", s=24, alpha=0.65, label="NSGA-II+Refine")
+    ax1.scatter(f_mp[:, 0], f_mp[:, 1], f_mp[:, 2], c="#D97706", marker="D", s=24, alpha=0.58, label="MOPSO")
+    ax1.scatter(f_ns[:, 0], f_ns[:, 1], f_ns[:, 2], c="#6A51A3", marker="^", s=26, alpha=0.65, label="NSGA-II")
     ax1.scatter(f_im[:, 0], f_im[:, 1], f_im[:, 2], c="#C0392B", marker="o", s=34, edgecolors="white", linewidths=0.4, alpha=0.94, label="IMQGA (Proposed)")
     ax1.scatter([astar_m["L"]], [astar_m["E_drag_kJ"]], [astar_m["R"]],
                 c="#374151", marker="s", s=58, edgecolors="white", linewidths=0.6, label="A* (Single-obj.)", zorder=10)
@@ -286,78 +281,90 @@ def plot_fig2(data, out_dir: Path):
     ax1.yaxis.pane.fill = False
     ax1.zaxis.pane.fill = False
     ax1.legend(loc="upper left", frameon=False, fontsize=8.2, handletextpad=0.3)
-    ax1.set_title("(a) Non-Dominated Pareto Front Distribution", fontsize=10.5, pad=6)
+    ax1.set_title("(a) Median-HV Pareto Fronts & A* Reference", fontsize=10.3, pad=6)
 
-    # Panel (b): ALL 7 multi-objective algorithms with explicit Mean +/- 0.5 SD shading note
+    # Panel (b): 6 curves (IMQGA, QGA-Base+Refine, IMQGA-noRefine, QGA-Base, NSGA-II, MOPSO)
     nfe = data["nfe_grid"]
     curves = [
         ("IMQGA (Proposed)", data["hv_imqga"], "#C0392B", "-", "o", 2.2),
-        ("IMQGA-v2", data["hv_imqga_v2"], "#1F4E79", "--", "v", 1.5),
-        ("IMQGA-v1", data["hv_imqga_v1"], "#2563EB", (0, (5, 2)), "P", 1.4),
+        ("QGA-Base+Refine", data["hv_qgabase_ref"], "#0D9488", (0, (5.0, 2.0)), "s", 1.55),
+        ("IMQGA-noRefine", data["hv_imqga_noref"], "#1F4E79", "--", "v", 1.5),
         ("QGA-Base", data["hv_qgabase"], "#64748B", ":", "x", 1.4),
-        ("NSGA-II+Refine", data["hv_nsga2_ref"], "#0D9488", (0, (3, 1.2, 1, 1.2)), "s", 1.5),
-        ("NSGA-II", data["hv_nsga2"], "#6A51A3", "-.", "^", 1.4),
-        ("MOPSO", data["hv_mopso"], "#D97706", (0, (2.0, 1.4)), "D", 1.4),
+        ("NSGA-II", data["hv_nsga2"], "#6A51A3", "-.", "^", 1.5),
+        ("MOPSO", data["hv_mopso"], "#D97706", (0, (2.0, 1.4)), "D", 1.5),
     ]
-    shaded_algos = ("IMQGA (Proposed)", "NSGA-II+Refine", "MOPSO")
+    shaded_algos = ("IMQGA (Proposed)", "NSGA-II", "MOPSO")
+    ymax_plot = 0.0
     for label, mat, col, ls, mk, lw in curves:
-        mean = mat.mean(axis=0)
-        std = mat.std(axis=0, ddof=1)
-        ax2.plot(nfe, mean, color=col, ls=ls, lw=lw, marker=mk, ms=4.0, mfc=col, mec="white", mew=0.35, label=label)
+        med = np.median(mat, axis=0)
+        q25 = np.percentile(mat, 25, axis=0)
+        q75 = np.percentile(mat, 75, axis=0)
+        ymax_plot = max(ymax_plot, float(np.max(q75)))
+        ax2.plot(nfe, med, color=col, ls=ls, lw=lw, marker=mk, ms=4.0, mfc=col, mec="white", mew=0.35, label=label)
         if label in shaded_algos:
-            ax2.fill_between(nfe, np.clip(mean - 0.5 * std, 0.0, 1.25), mean + 0.5 * std, color=col, alpha=0.09, linewidth=0)
+            ax2.fill_between(nfe, np.clip(q25, 0.0, 1.25), np.clip(q75, 0.0, 1.25), color=col, alpha=0.10, linewidth=0)
 
-    # Add explicit legend proxy for shaded band
-    shade_proxy = Patch(facecolor="#94A3B8", alpha=0.22, edgecolor="none", label="Band: Mean ± 0.5 SD")
+    shade_proxy = Patch(facecolor="#94A3B8", alpha=0.22, edgecolor="none", label="Band: IQR (25%–75%)")
     handles, labels = ax2.get_legend_handles_labels()
     handles.append(shade_proxy)
-    labels.append("Band: Mean ± 0.5 SD")
+    labels.append("Band: IQR (25%–75%)")
 
+    y_hi = max(0.88, min(1.05, ymax_plot + 0.06))
     ax2.axvline(3600, color="#64748B", ls="--", lw=0.95, alpha=0.75)
-    ax2.text(3530, 0.80, "Refine\n(3600–4000)", fontsize=8.0, color="#475569", ha="right", va="top")
+    ax2.text(3530, y_hi - 0.03, "Refine\n(3600–4000)", fontsize=8.0, color="#475569", ha="right", va="top")
     ax2.set_xlim(400, 4050)
-    ax2.set_ylim(0.02, 0.84)
+    ax2.set_ylim(0.02, y_hi)
     ax2.set_xlabel("Number of Function Evaluations (NFEs)", fontsize=10.2, labelpad=5)
     ax2.set_ylabel("Hypervolume (HV)", fontsize=10.2, labelpad=5)
     ax2.tick_params(axis="both", top=True, right=True, direction="in", labelsize=9.0)
     ax2.grid(True, linestyle="--", linewidth=0.5, color="#94A3B8", alpha=0.30)
-    ax2.legend(handles=handles, labels=labels, loc="lower right", ncol=2, frameon=True,
-               facecolor="white", framealpha=0.90, edgecolor="#E2E8F0", fontsize=7.6, columnspacing=0.75)
-    ax2.set_title("(b) HV Convergence (30 Runs, All 7 Multi-Objective Algorithms)", fontsize=10.2, pad=6)
+    leg2 = ax2.legend(handles=handles, labels=labels, loc="upper center", bbox_to_anchor=(0.50, -0.17),
+                      ncol=3, frameon=True, facecolor="white", framealpha=0.95, edgecolor="#E2E8F0",
+                      fontsize=7.6, columnspacing=0.80, handlelength=1.8, handletextpad=0.4)
+    ax2.set_title("(b) HV Convergence (30 Runs, Median & IQR)", fontsize=10.2, pad=6)
 
     plt.tight_layout(w_pad=2.5)
     for ext in ("pdf", "png"):
         kw = {"dpi": 600} if ext == "png" else {}
-        fig.savefig(out_dir / f"fig2_pareto_and_convergence.{ext}", bbox_inches="tight", pad_inches=0.08, **kw)
+        fig.savefig(out_dir / f"fig2_pareto_and_convergence.{ext}",
+                    bbox_inches="tight", bbox_extra_artists=[leg2], pad_inches=0.08, **kw)
     plt.close(fig)
 
 
 # ==============================================================================
-# Figure 3: Full-Width 2x3 Statistical Boxplots (HV, HV20, IGD + L, E_drag, R)
+# Figure 3: 6-Algorithm 5-Panel Statistical Boxplots (excluding NSGA-II+Refine)
 # ==============================================================================
 
 def plot_fig3(df_raw, data, out_dir: Path):
     astar_m = json.loads(str(data["astar_metrics_json"]))
-    order = ["NSGA-II", "NSGA-II+Refine", "MOPSO", "QGA-Base", "IMQGA-v1", "IMQGA-v2", "IMQGA"]
-    short_labels = ["NSGA-II", "NSGA-II\n+Refine", "MOPSO", "QGA-\nBase", "IMQGA\n-v1", "IMQGA\n-v2", "IMQGA"]
-    palette = ["#6A51A3", "#0D9488", "#D97706", "#64748B", "#2563EB", "#1F4E79", "#C0392B"]
+    order = ["NSGA-II", "MOPSO", "QGA-Base", "IMQGA-noRefine", "QGA-Base+Refine", "IMQGA"]
+    short_labels = ["NSGA-II", "MOPSO", "QGA-\nBase", "IMQGA\n-noRefine", "QGA-Base\n+Refine", "IMQGA"]
+    palette = ["#6A51A3", "#D97706", "#64748B", "#1F4E79", "#0D9488", "#C0392B"]
 
-    fig, axes = plt.subplots(2, 3, figsize=(12.4, 6.6), dpi=150)
+    fig = plt.figure(figsize=(12.6, 6.8), dpi=150)
     fig.patch.set_facecolor("white")
+    gs = GridSpec(2, 6, figure=fig, hspace=0.46, wspace=0.68)
+
+    ax_hv = fig.add_subplot(gs[0, 0:3])
+    ax_igd = fig.add_subplot(gs[0, 3:6])
+    ax_l = fig.add_subplot(gs[1, 0:2])
+    ax_e = fig.add_subplot(gs[1, 2:4])
+    ax_r = fig.add_subplot(gs[1, 4:6])
 
     panels = [
-        (axes[0, 0], "HV", "Hypervolume (HV) ↑", None, "(a) Full Hypervolume (HV)"),
-        (axes[0, 1], "HV_20", r"Equal-Cardinality $\mathrm{HV}_{20}$ ↑", None, r"(b) Equal-Cardinality $\mathrm{HV}_{20}$"),
-        (axes[0, 2], "IGD", "IGD ↓", None, "(c) Inverted Generational Distance"),
-        (axes[1, 0], "Length_m", r"Path Length $L$ (m) ↓", astar_m["L"], "(d) Path Length (TOPSIS Knee)"),
-        (axes[1, 1], "E_drag_kJ", r"Drag Energy $E_{\mathrm{drag}}$ (kJ) ↓", astar_m["E_drag_kJ"], "(e) Hydrodynamic Drag Energy"),
-        (axes[1, 2], "Risk_R", r"Static Safety Risk $R$ ↓", astar_m["R"], "(f) Static Safety Risk"),
+        (ax_hv, "HV", "Hypervolume (HV) ↑", None, "(a) Hypervolume (HV)"),
+        (ax_igd, "IGD", "IGD ↓", None, "(b) Inverted Generational Distance (IGD)"),
+        (ax_l, "Length_m", r"Path Length $L$ (m) ↓", astar_m["L"], r"(c) Path Length $L$ (TOPSIS)"),
+        (ax_e, "E_drag_kJ", r"Drag Energy $E_{\mathrm{drag}}$ (kJ) ↓", astar_m["E_drag_kJ"], r"(d) Drag Energy $E_{\mathrm{drag}}$ (TOPSIS)"),
+        (ax_r, "Risk_R", r"Static Safety Risk $R$ ↓", astar_m["R"], r"(e) Static Safety Risk $R$ (TOPSIS)"),
     ]
 
     for ax, col, ylabel, astar_ref, title in panels:
         vals = [df_raw.loc[df_raw["Algorithm"] == nm, col].dropna().values for nm in order]
-        bp = ax.boxplot(vals, patch_artist=True, widths=0.55, showfliers=True,
-                        flierprops=dict(marker="o", markersize=3.2, markerfacecolor="#64748B", markeredgecolor="none", alpha=0.68),
+        bp = ax.boxplot(vals, patch_artist=True, widths=0.52, showfliers=True, showmeans=True,
+                        meanprops=dict(marker="D", markersize=3.6, markerfacecolor="white",
+                                       markeredgecolor="#0F172A", markeredgewidth=0.75, zorder=5),
+                        flierprops=dict(marker="o", markersize=3.0, markerfacecolor="#64748B", markeredgecolor="none", alpha=0.68),
                         medianprops=dict(color="white", linewidth=1.5),
                         whiskerprops=dict(color="#475569", linewidth=0.95),
                         capprops=dict(color="#475569", linewidth=0.95))
@@ -376,22 +383,21 @@ def plot_fig3(df_raw, data, out_dir: Path):
             vmin_eff = min(vmin, astar_ref)
             span = max(vmax_eff - vmin_eff, 1e-6)
             ax.set_ylim(vmin_eff - 0.10 * span, vmax_eff + 0.18 * span)
-            ax.legend(loc="upper right", frameon=True, facecolor="white", framealpha=0.88, edgecolor="none", fontsize=8.4)
+            ax.legend(loc="upper right", frameon=True, facecolor="white", framealpha=0.88, edgecolor="none", fontsize=8.2)
         else:
             span = max(vmax - vmin, 1e-6)
             y_lo = vmin - 0.10 * span
-            if col in ("HV", "HV_20", "IGD"):
+            if col in ("HV", "IGD"):
                 y_lo = max(-0.02, y_lo)
             ax.set_ylim(y_lo, vmax + 0.10 * span)
 
         ax.set_xticks(range(1, len(order) + 1))
-        ax.set_xticklabels(short_labels, fontsize=7.8, rotation=14, ha="center")
+        ax.set_xticklabels(short_labels, fontsize=7.2 if astar_ref is not None else 8.0, rotation=26 if astar_ref is not None else 12, ha="right" if astar_ref is not None else "center")
         ax.set_ylabel(ylabel, fontsize=10.2)
-        ax.set_title(title, fontsize=10.6, pad=6)
+        ax.set_title(title, fontsize=10.5, pad=6)
         ax.tick_params(axis="both", top=True, right=True, direction="in", labelsize=9.0)
         ax.grid(True, axis="y", linestyle="--", linewidth=0.5, color="#94A3B8", alpha=0.28)
 
-    plt.tight_layout(h_pad=1.9, w_pad=1.6)
     for ext in ("pdf", "png"):
         kw = {"dpi": 600} if ext == "png" else {}
         fig.savefig(out_dir / f"fig3_ablation_and_boxplots.{ext}", bbox_inches="tight", pad_inches=0.08, **kw)
@@ -410,7 +416,7 @@ def main():
     plot_fig1(data, out_dir)
     plot_fig2(data, out_dir)
     plot_fig3(df_raw, data, out_dir)
-    print(f"Successfully generated Fig 1, Fig 2, Fig 3 in {out_dir}")
+    print(f"Successfully generated v5-C Fig 1, Fig 2, Fig 3 in {out_dir}")
 
 
 if __name__ == "__main__":
