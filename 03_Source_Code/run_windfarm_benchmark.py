@@ -1,11 +1,11 @@
 """
-Streamlined, First-Principles Shallow Offshore Wind Farm Multi-Objective Path Planning Benchmark (v5-B).
+Streamlined, First-Principles Shallow Offshore Wind Farm Multi-Objective Path Planning Benchmark (v5-C).
 Implements all peer-review P0/P1/P2 corrections:
   1. Analytic divergence-free current field via exact partial derivatives of a Gaussian
      stream-function eddy field Psi(x, y) on a 101x101 grid (dx = dy = 10 m), with explicit
      normalization coefficient `scale` and exact [v_min, v_max] exported.
   2. Exact Shapely continuous-boundary signed Euclidean distance field (401x401, res = 2.5 m),
-     eliminating EDT pixel-center positive distance bias.
+     eliminating EDT pixel-center positive distance bias, with unified midpoint EDF query.
   3. High-resolution clamped cubic B-spline decoding (N_s = 250) and physically consistent
      discrete curvature constraint kappa_k <= 1 / r_min (r_min = 45.0 m).
   4. Unified decision variable bounds [25.0, 975.0] across corridor-guided uniform random
@@ -16,15 +16,15 @@ Implements all peer-review P0/P1/P2 corrections:
      by EDF obstacle repair and 0.5x post-repair velocity damping; unbounded boundary crowding
      distance capped at 1.2 * max_finite identically to IMQGA.
   6. Complete 2x2 factorial ablation (QGA-Base, IMQGA-noRefine, QGA-Base+Refine, IMQGA; K=3)
-     plus equal-budget NSGA-II+Refine verification (front-3600 NSGA-II + last-400 refinement).
+     in BOTH S1 and S2, plus equal-budget NSGA-II+Refine verification in S1.
      Runtime assertions verify exact MaxNFEs = 4000 and 0.000000 HV deviation for NFE <= 3600
-     between (IMQGA vs IMQGA-noRefine), (QGA-Base+Refine vs QGA-Base), and (NSGA-II+Refine vs NSGA-II).
-  7. Orthodox multi-objective evaluation paradigm (front-level HV, IGD, low-HV count <0.50,
-     HV SD/IQR + within-run entropy-TOPSIS compromise physical objectives L, E_drag, R; no
-     cross-algorithm 4x3 secondary TOPSIS ranking).
+     across all refinement pairs in S1 and S2.
+  7. Orthodox multi-objective evaluation paradigm (front-level HV, IGD, low-HV count <0.50
+     with exact paired McNemar test, HV SD/IQR + within-run entropy-TOPSIS compromise physical
+     objectives L, E_drag, R; no cross-algorithm 4x3 secondary TOPSIS ranking).
   8. Cross-scenario generalization benchmark S2_headwind (start=(920, 900) -> goal=(65, 80),
-     strong headwind against the NE background current) across the 4 main algorithms (30 runs,
-     Holm-Bonferroni K=2).
+     strong headwind against the NE background current) with full 2x2 ablation, raw CSV, and
+     pairwise Wilcoxon CSV export.
 """
 
 import argparse
@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from scipy.interpolate import BSpline, RegularGridInterpolator
-from scipy.stats import wilcoxon, rankdata
+from scipy.stats import wilcoxon, rankdata, binomtest
 from shapely.geometry import Polygon, LineString, Point
 from shapely.ops import unary_union
 from shapely import affinity, contains_xy, points as shp_points, distance as shp_distance
@@ -253,7 +253,7 @@ class WindFarmEvaluator:
         e_drag_kJ = np.sum(0.5 * self.rho * self.Cd * self.A * (vr_mag ** 3) * dt, axis=1) / 1000.0
 
         d_curve = self.edf_interp(curves[..., ::-1])
-        d_mids = 0.5 * (d_curve[:, :-1] + d_curve[:, 1:])
+        d_mids = self.edf_interp(mids_yx)
 
         viol_obs = np.maximum(0.0, self.req_clearance - d_curve)
         viol_bnd = (
@@ -514,6 +514,17 @@ def rank_biserial_paired(diff):
     w_pos = float(np.sum(ranks[nz > 0]))
     w_neg = float(np.sum(ranks[nz < 0]))
     return float((w_pos - w_neg) / (w_pos + w_neg))
+
+
+def paired_mcnemar_exact(mask_a, mask_b):
+    """Exact two-sided paired McNemar test via binomial test on discordant pairs (b, c)."""
+    a = np.asarray(mask_a, dtype=bool)
+    b_arr = np.asarray(mask_b, dtype=bool)
+    b = int(np.sum((~a) & b_arr))
+    c = int(np.sum(a & (~b_arr)))
+    if b + c == 0:
+        return 1.0
+    return float(binomtest(min(b, c), b + c, 0.5, alternative="two-sided").pvalue)
 
 
 # ==============================================================================
@@ -916,7 +927,7 @@ def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
 
 
 # ==============================================================================
-# 5. Helper for Paired Wilcoxon & Summary Construction
+# 5. Helper for Paired Wilcoxon, Exact McNemar & Summary Construction
 # ==============================================================================
 
 def _paired_wilcoxon_and_rb(df_raw, col, name_a, name_b):
@@ -931,6 +942,14 @@ def _paired_wilcoxon_and_rb(df_raw, col, name_a, name_b):
     pval = float(wilcoxon(diff, alternative="two-sided").pvalue)
     rb = rank_biserial_paired(diff)
     return pval, rb
+
+
+def _paired_mcnemar_trap(df_raw, name_a, name_b, threshold=0.50):
+    sub_a = df_raw[df_raw["Algorithm"] == name_a].sort_values("Seed")
+    sub_b = df_raw[df_raw["Algorithm"] == name_b].sort_values("Seed")
+    mask_a = sub_a["HV"].values < threshold
+    mask_b = sub_b["HV"].values < threshold
+    return paired_mcnemar_exact(mask_a, mask_b)
 
 
 def _build_astar_summary_row(m_astar):
@@ -949,6 +968,7 @@ def _build_astar_summary_row(m_astar):
         "p_HV_raw": np.nan, "p_IGD_raw": np.nan,
         "p_HV": np.nan, "p_IGD": np.nan, "p_HV100": np.nan,
         "p_E_drag_kJ": np.nan, "p_Risk_R": np.nan,
+        "p_Trap_McNemar_raw": np.nan, "p_Trap_McNemar": np.nan,
         "r_HV": np.nan, "r_IGD": np.nan,
     }
 
@@ -959,7 +979,7 @@ def _build_astar_summary_row(m_astar):
 
 def run_s2_headwind_benchmark(seeds, max_nfes=4000):
     print("\n" + "=" * 78)
-    print("=== S2 HEADWIND-DOMINANT CROSS-SCENARIO GENERALIZATION (920,900 -> 65,80) ===")
+    print("=== S2 HEADWIND-DOMINANT CROSS-SCENARIO GENERALIZATION + 2x2 ABLATION (920,900 -> 65,80) ===")
     print("=" * 78)
     domain, start, goal, safety_margin, discrete_delta, turbines, shoals, substations, X, Y, U, V, _ = build_windfarm_environment("S2_headwind")
     ev = WindFarmEvaluator(domain, start, goal, safety_margin, discrete_delta, turbines, shoals, substations, X, Y, U, V)
@@ -980,6 +1000,9 @@ def run_s2_headwind_benchmark(seeds, max_nfes=4000):
     algo_specs = [
         ("NSGA-II", lambda s: run_nsga2(ev, s, max_nfes=max_nfes, use_local_refine=False)),
         ("MOPSO", lambda s: run_mopso(ev, s, max_nfes=max_nfes)),
+        ("QGA-Base", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=False, use_local_refine=False)),
+        ("IMQGA-noRefine", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=True, use_local_refine=False)),
+        ("QGA-Base+Refine", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=False, use_local_refine=True)),
         ("IMQGA", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=True, use_local_refine=True)),
     ]
 
@@ -987,19 +1010,34 @@ def run_s2_headwind_benchmark(seeds, max_nfes=4000):
     all_results = {name: [] for name, _ in algo_specs}
     all_pareto_pool = []
     algo_timings = {}
+    theta_diags = {name: [] for name, _ in algo_specs}
 
     for name, fn in algo_specs:
         ta = time.time()
         for s in seeds:
             ev.reset_counter()
-            arch_wp, arch_obj, hv_hist, _ = fn(s)
+            arch_wp, arch_obj, hv_hist, t_diag = fn(s)
             assert ev.eval_counter == max_nfes, f"S2 budget mismatch for {name} seed {s}: {ev.eval_counter} != {max_nfes}"
             all_results[name].append((s, arch_wp, arch_obj, hv_hist))
+            if t_diag is not None:
+                theta_diags[name].append(t_diag)
             if len(arch_obj) > 0:
                 all_pareto_pool.append(arch_obj)
         dt_algo = time.time() - ta
         algo_timings[name] = dt_algo / n_runs
-        print(f"  Completed S2 {name:<12s} ({n_runs} runs x {max_nfes} NFEs, verified) in {dt_algo:.2f} s ({dt_algo/n_runs:.3f} s/run)")
+        print(f"  Completed S2 {name:<16s} ({n_runs} runs x {max_nfes} NFEs, verified) in {dt_algo:.2f} s ({dt_algo/n_runs:.3f} s/run)")
+
+    print("\n=== S2 QUANTUM ANGLE (theta) & EXPLOITATION PROBABILITY (a_j = sin^2 theta) DIAGNOSTICS ===")
+    for name in ["QGA-Base", "IMQGA-noRefine", "QGA-Base+Refine", "IMQGA"]:
+        ds = theta_diags[name]
+        if ds:
+            e_th = float(np.mean([d["early"][0] for d in ds]))
+            e_a = float(np.mean([d["early"][1] for d in ds]))
+            m_th = float(np.mean([d["mid"][0] for d in ds]))
+            m_a = float(np.mean([d["mid"][1] for d in ds]))
+            l_th = float(np.mean([d["late"][0] for d in ds]))
+            l_a = float(np.mean([d["late"][1] for d in ds]))
+            print(f"  S2 {name:<16s} | Early(400): theta={e_th:.4f}, a={e_a:.4f} | Mid(2000): theta={m_th:.4f}, a={m_a:.4f} | Late(end): theta={l_th:.4f}, a={l_a:.4f}")
 
     pool_obj = np.vstack(all_pareto_pool)
     norm_min = pool_obj.min(axis=0)
@@ -1011,14 +1049,24 @@ def run_s2_headwind_benchmark(seeds, max_nfes=4000):
         np.zeros((len(pool_obj), 1, 2)), pool_obj, np.zeros(len(pool_obj)), max_size=200
     )
 
+    nfe_grid = np.arange(400, max_nfes + 1, 400)
+    hv_curves = {}
     raw_rows = []
     for name, _ in algo_specs:
-        for s, arch_wp, arch_obj, _ in all_results[name]:
+        hv_mat = np.zeros((n_runs, len(nfe_grid)))
+        for r_idx, (s, arch_wp, arch_obj, hv_hist) in enumerate(all_results[name]):
             feas = len(arch_obj) > 0
             hv_val = compute_hv_3d(arch_obj, ref_pt, norm_min, norm_max_98) if feas else 0.0
             hv_100 = compute_hv_3d(arch_obj, ref_pt, norm_min, norm_max_100) if feas else 0.0
             igd_val = compute_igd(arch_obj, ref_front, norm_min, norm_max_98) if feas else np.nan
             igd_100 = compute_igd(arch_obj, ref_front, norm_min, norm_max_100) if feas else np.nan
+
+            hist_dict = {nfe: compute_hv_3d(ao, ref_pt, norm_min, norm_max_98) for nfe, ao in hv_hist}
+            avail_nfes = sorted(hist_dict.keys())
+            for k_idx, target_nfe in enumerate(nfe_grid):
+                cand = [n for n in avail_nfes if n <= target_nfe]
+                hv_mat[r_idx, k_idx] = hist_dict[cand[-1]] if cand else 0.0
+
             if feas:
                 knee_i, _ = entropy_topsis_select(arch_obj)
                 best_obj = arch_obj[knee_i]
@@ -1029,23 +1077,69 @@ def run_s2_headwind_benchmark(seeds, max_nfes=4000):
                 "HV": hv_val, "HV_100": hv_100, "IGD": igd_val, "IGD_100": igd_100,
                 "Length_m": float(best_obj[0]), "E_drag_kJ": float(best_obj[1]), "Risk_R": float(best_obj[2]),
             })
+        hv_curves[name] = hv_mat
     df_s2_raw = pd.DataFrame(raw_rows)
 
-    main_baselines = ["NSGA-II", "MOPSO"]  # K = 2
+    # S2 Zero-leakage check (NFE <= 3600)
+    pre_mask = nfe_grid <= 3600
+    diff_s2_imqga_noref = float(np.max(np.abs(hv_curves["IMQGA"][:, pre_mask] - hv_curves["IMQGA-noRefine"][:, pre_mask])))
+    diff_s2_qbref_qb = float(np.max(np.abs(hv_curves["QGA-Base+Refine"][:, pre_mask] - hv_curves["QGA-Base"][:, pre_mask])))
+    print("\n=== S2 ZERO-LEAKAGE CHECK (NFE <= 3600) ===")
+    print(f"  max |HV_S2(IMQGA) - HV_S2(IMQGA-noRefine)|      = {diff_s2_imqga_noref:.6f}")
+    print(f"  max |HV_S2(QGA-Base+Refine) - HV_S2(QGA-Base)|  = {diff_s2_qbref_qb:.6f}")
+    assert diff_s2_imqga_noref == 0.0, f"S2 leakage detected between IMQGA and IMQGA-noRefine: {diff_s2_imqga_noref}"
+    assert diff_s2_qbref_qb == 0.0, f"S2 leakage detected between QGA-Base+Refine and QGA-Base: {diff_s2_qbref_qb}"
+
+    main_baselines = ["NSGA-II", "MOPSO"]                                   # K = 2
+    ablation_baselines = ["QGA-Base", "IMQGA-noRefine", "QGA-Base+Refine"]  # K = 3
     stat_cols = ["HV", "IGD", "HV_100", "IGD_100", "E_drag_kJ", "Risk_R"]
     p_raw = {m: {} for m in stat_cols}
     p_holm = {m: {} for m in stat_cols}
     rb_eff = {m: {} for m in ["HV", "IGD"]}
     for col in stat_cols:
-        raw_fam = {}
-        for nm in main_baselines:
-            pv, rb = _paired_wilcoxon_and_rb(df_s2_raw, col, "IMQGA", nm)
-            raw_fam[nm] = pv
-            if col in rb_eff:
-                rb_eff[col][nm] = rb
+        for fam in [main_baselines, ablation_baselines]:
+            raw_fam = {}
+            for nm in fam:
+                pv, rb = _paired_wilcoxon_and_rb(df_s2_raw, col, "IMQGA", nm)
+                raw_fam[nm] = pv
+                if col in rb_eff:
+                    rb_eff[col][nm] = rb
+            adj_fam = holm_bonferroni(raw_fam)
+            p_raw[col].update(raw_fam)
+            p_holm[col].update(adj_fam)
+
+    # Exact paired McNemar test for low-HV traps (HV < 0.50)
+    p_trap_raw = {}
+    p_trap_holm = {}
+    for fam in [main_baselines, ablation_baselines]:
+        raw_fam = {nm: _paired_mcnemar_trap(df_s2_raw, "IMQGA", nm, threshold=0.50) for nm in fam}
         adj_fam = holm_bonferroni(raw_fam)
-        p_raw[col].update(raw_fam)
-        p_holm[col].update(adj_fam)
+        p_trap_raw.update(raw_fam)
+        p_trap_holm.update(adj_fam)
+
+    pairwise_specs = [
+        ("IMQGA-noRefine", "QGA-Base"),
+        ("QGA-Base+Refine", "QGA-Base"),
+        ("IMQGA", "IMQGA-noRefine"),
+        ("IMQGA", "QGA-Base+Refine"),
+        ("IMQGA", "QGA-Base"),
+        ("IMQGA", "NSGA-II"),
+        ("IMQGA", "MOPSO"),
+        ("IMQGA-noRefine", "NSGA-II"),
+    ]
+    pairwise_rows = []
+    for na, nb in pairwise_specs:
+        row_pw = {"Algo_A": na, "Algo_B": nb}
+        for col in ["HV", "IGD", "HV_100", "Length_m", "E_drag_kJ", "Risk_R"]:
+            ma = df_s2_raw.loc[df_s2_raw["Algorithm"] == na, col].mean()
+            mb = df_s2_raw.loc[df_s2_raw["Algorithm"] == nb, col].mean()
+            pv, rb = _paired_wilcoxon_and_rb(df_s2_raw, col, na, nb)
+            row_pw[f"diff_{col}"] = round(float(ma - mb), 4)
+            row_pw[f"p_{col}"] = float(f"{pv:.3e}")
+            if col in ("HV", "IGD"):
+                row_pw[f"r_{col}"] = round(float(rb), 4)
+        pairwise_rows.append(row_pw)
+    df_s2_pairwise = pd.DataFrame(pairwise_rows)
 
     summary_rows = [_build_astar_summary_row(m_astar)]
     for name, _ in algo_specs:
@@ -1084,23 +1178,29 @@ def run_s2_headwind_benchmark(seeds, max_nfes=4000):
             row["p_HV100"] = float(f"{p_holm['HV_100'][name]:.3e}")
             row["p_E_drag_kJ"] = float(f"{p_holm['E_drag_kJ'][name]:.3e}")
             row["p_Risk_R"] = float(f"{p_holm['Risk_R'][name]:.3e}")
+            row["p_Trap_McNemar_raw"] = float(f"{p_trap_raw[name]:.3e}")
+            row["p_Trap_McNemar"] = float(f"{p_trap_holm[name]:.3e}")
             row["r_HV"] = round(float(rb_eff["HV"][name]), 4)
             row["r_IGD"] = round(float(rb_eff["IGD"][name]), 4)
         else:
             row["p_HV_raw"] = row["p_IGD_raw"] = np.nan
             row["p_HV"] = row["p_IGD"] = row["p_HV100"] = np.nan
             row["p_E_drag_kJ"] = row["p_Risk_R"] = np.nan
+            row["p_Trap_McNemar_raw"] = row["p_Trap_McNemar"] = np.nan
             row["r_HV"] = row["r_IGD"] = np.nan
         summary_rows.append(row)
 
     df_s2_summary = pd.DataFrame(summary_rows)
     cols_show = [
-        "Algorithm", "Feasible_Rate_%", "Arch_Mean", "HV_Mean", "HV_Std", "HV_Median", "HV_IQR",
-        "IGD_Mean", "Length_Mean_m", "E_drag_Mean_kJ", "Risk_Mean", "Trap_Count_HVlt05", "p_HV", "p_IGD", "r_HV", "r_IGD"
+        "Algorithm", "Arch_Mean", "HV_Mean", "HV_Std", "HV_Median", "HV_IQR",
+        "IGD_Mean", "Length_Mean_m", "E_drag_Mean_kJ", "Risk_Mean",
+        "Trap_Count_HVlt05", "p_HV", "p_IGD", "p_Trap_McNemar", "r_HV", "r_IGD"
     ]
-    print(f"\n=== S2 HEADWIND {n_runs}-RUN STATISTICAL SUMMARY (Holm-Bonferroni K=2) ===")
+    print(f"\n=== S2 HEADWIND {n_runs}-RUN STATISTICAL SUMMARY (Main K=2, Ablation K=3) ===")
     print(df_s2_summary[cols_show].to_string(index=False))
-    return df_s2_summary, df_s2_raw, m_astar
+    print("\n=== S2 PAIRWISE WILCOXON AUDIT (RAW TWO-SIDED p-VALUES & RANK-BISERIAL r) ===")
+    print(df_s2_pairwise[["Algo_A", "Algo_B", "diff_HV", "p_HV", "r_HV", "diff_IGD", "p_IGD", "r_IGD", "p_E_drag_kJ", "p_Risk_R"]].to_string(index=False))
+    return df_s2_summary, df_s2_raw, df_s2_pairwise, m_astar
 
 
 # ==============================================================================
@@ -1277,6 +1377,18 @@ def main():
             if col in rb_eff:
                 rb_eff[col][nm] = rb
 
+    # Exact paired McNemar test for low-HV traps (HV < 0.50) in S1
+    p_trap_raw = {}
+    p_trap_holm = {}
+    for fam in [main_baselines, ablation_baselines]:
+        raw_fam = {nm: _paired_mcnemar_trap(df_raw, "IMQGA", nm, threshold=0.50) for nm in fam}
+        adj_fam = holm_bonferroni(raw_fam)
+        p_trap_raw.update(raw_fam)
+        p_trap_holm.update(adj_fam)
+    for nm in aux_baselines:
+        p_trap_raw[nm] = _paired_mcnemar_trap(df_raw, "IMQGA", nm, threshold=0.50)
+        p_trap_holm[nm] = np.nan
+
     pairwise_specs = [
         ("IMQGA-noRefine", "QGA-Base"),
         ("QGA-Base+Refine", "QGA-Base"),
@@ -1340,29 +1452,32 @@ def main():
             row["p_HV100"] = float(f"{p_holm['HV_100'][name]:.3e}") if np.isfinite(p_holm["HV_100"][name]) else np.nan
             row["p_E_drag_kJ"] = float(f"{p_holm['E_drag_kJ'][name]:.3e}") if np.isfinite(p_holm["E_drag_kJ"][name]) else np.nan
             row["p_Risk_R"] = float(f"{p_holm['Risk_R'][name]:.3e}") if np.isfinite(p_holm["Risk_R"][name]) else np.nan
+            row["p_Trap_McNemar_raw"] = float(f"{p_trap_raw[name]:.3e}")
+            row["p_Trap_McNemar"] = float(f"{p_trap_holm[name]:.3e}") if np.isfinite(p_trap_holm[name]) else np.nan
             row["r_HV"] = round(float(rb_eff["HV"][name]), 4)
             row["r_IGD"] = round(float(rb_eff["IGD"][name]), 4)
         else:
             row["p_HV_raw"] = row["p_IGD_raw"] = np.nan
             row["p_HV"] = row["p_IGD"] = row["p_HV100"] = np.nan
             row["p_E_drag_kJ"] = row["p_Risk_R"] = np.nan
+            row["p_Trap_McNemar_raw"] = row["p_Trap_McNemar"] = np.nan
             row["r_HV"] = row["r_IGD"] = np.nan
         summary_rows.append(row)
 
     df_summary = pd.DataFrame(summary_rows)
-    print(f"\n=== v5-B S1 {n_runs}-RUN STATISTICAL SUMMARY (MaxNFEs = {max_nfes}, N_s = {ev.n_eval}, r_min = {ev.r_min} m) ===")
+    print(f"\n=== v5-C S1 {n_runs}-RUN STATISTICAL SUMMARY (MaxNFEs = {max_nfes}, N_s = {ev.n_eval}, r_min = {ev.r_min} m) ===")
     cols_show = [
         "Algorithm", "Arch_Mean", "HV_Mean", "HV_Std", "HV_Median", "HV_IQR", "HV_Min",
         "IGD_Mean", "IGD_Median", "Length_Mean_m", "E_drag_Mean_kJ", "Risk_Mean",
-        "Trap_Count_HVlt05", "p_HV", "p_IGD", "r_HV", "r_IGD"
+        "Trap_Count_HVlt05", "p_HV", "p_IGD", "p_Trap_McNemar", "r_HV", "r_IGD"
     ]
     print(df_summary[cols_show].to_string(index=False))
 
-    print("\n=== v5-B PAIRWISE WILCOXON AUDIT (RAW TWO-SIDED p-VALUES & RANK-BISERIAL r) ===")
+    print("\n=== v5-C PAIRWISE WILCOXON AUDIT (RAW TWO-SIDED p-VALUES & RANK-BISERIAL r) ===")
     print(df_pairwise[["Algo_A", "Algo_B", "diff_HV", "p_HV", "r_HV", "diff_IGD", "p_IGD", "r_IGD", "p_E_drag_kJ", "p_Risk_R"]].to_string(index=False))
 
     rep_rows = []
-    print("\n=== v5-B REPRESENTATIVE PATHS EXACT SHAPELY AUDIT ===")
+    print("\n=== v5-C REPRESENTATIVE PATHS EXACT SHAPELY AUDIT ===")
     for name in ["A*", "NSGA-II", "MOPSO", "IMQGA"]:
         m = ev.evaluate_single_polyline_exact(rep_paths[name], is_piecewise_grid=(name == "A*"))
         rep_rows.append({"Algorithm": name, "Rep_Seed": rep_seeds[name], **m})
@@ -1375,7 +1490,7 @@ def main():
     df_rep = pd.DataFrame(rep_rows)
 
     # Run S2 headwind-dominant cross-scenario generalization benchmark
-    df_s2_summary, df_s2_raw, m_astar_s2 = run_s2_headwind_benchmark(seeds, max_nfes=max_nfes)
+    df_s2_summary, df_s2_raw, df_s2_pairwise, m_astar_s2 = run_s2_headwind_benchmark(seeds, max_nfes=max_nfes)
 
     if args.no_save:
         print(f"\n[Diagnostic mode: no files written] Total runtime: {time.time() - t0:.1f} s")
@@ -1425,6 +1540,7 @@ def main():
         df_rep.to_excel(writer, sheet_name="3_Representative_Paths", index=False)
         df_raw.to_excel(writer, sheet_name="4_All_Raw_30Runs", index=False)
         df_s2_summary.to_excel(writer, sheet_name="5_S2_Headwind_Summary", index=False)
+        df_s2_pairwise.to_excel(writer, sheet_name="5b_S2_Pairwise_Wilcoxon", index=False)
         df_s2_raw.to_excel(writer, sheet_name="6_S2_Headwind_Raw_30Runs", index=False)
         for sh, nm in [("7_Waypoints_Astar", "A*"), ("8_Waypoints_NSGA2", "NSGA-II"),
                        ("9_Waypoints_MOPSO", "MOPSO"), ("10_Waypoints_IMQGA", "IMQGA")]:
@@ -1435,8 +1551,10 @@ def main():
     df_summary.to_csv(out_dir / "windfarm_summary_30runs.csv", index=False)
     df_pairwise.to_csv(out_dir / "windfarm_pairwise_wilcoxon.csv", index=False)
     df_s2_summary.to_csv(out_dir / "windfarm_s2_summary_30runs.csv", index=False)
-    print(f"\nSaved all v5-B outputs to {out_dir}")
-    print(f"Total v5-B benchmark runtime: {time.time() - t0:.1f} s")
+    df_s2_raw.to_csv(out_dir / "windfarm_s2_results_30runs.csv", index=False)
+    df_s2_pairwise.to_csv(out_dir / "windfarm_s2_pairwise_wilcoxon.csv", index=False)
+    print(f"\nSaved all v5-C outputs to {out_dir}")
+    print(f"Total v5-C benchmark runtime: {time.time() - t0:.1f} s")
 
 
 if __name__ == "__main__":
