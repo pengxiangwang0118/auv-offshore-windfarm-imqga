@@ -1,27 +1,29 @@
 """
-Rigorous Reconstructed Shallow Offshore Wind Farm Multi-Objective Path Planning Benchmark (v5).
-Implements all v5 peer-review corrections:
+Streamlined, First-Principles Shallow Offshore Wind Farm Multi-Objective Path Planning Benchmark (v5-A).
+Implements all peer-review corrections with zero redundancy, zero baseline weakening, and zero annealing leakage:
   1. Analytic divergence-free current field via exact partial derivatives of a Gaussian
-     stream-function eddy field psi(x, y) on a 101x101 grid (dx = dy = 10 m), with explicit
-     normalization coefficient `scale` exported for full reproducibility.
+     stream-function eddy field Psi(x, y) on a 101x101 grid (dx = dy = 10 m), with explicit
+     normalization coefficient `scale` and exact [v_min, v_max] exported.
   2. Exact Shapely continuous-boundary signed Euclidean distance field (401x401, res = 2.5 m),
      eliminating EDT pixel-center positive distance bias.
   3. High-resolution clamped cubic B-spline decoding (N_s = 250) and physically consistent
      discrete curvature constraint kappa_k <= 1 / R_min (R_min = 45.0 m).
   4. Unified decision variable bounds [25.0, 975.0] across initialization, Deb (2002) bounded
      SBX (with defensive entry clipping), bounded Polynomial Mutation (eta_m = 20), and repair.
-  5. Upgraded MOPSO (crowding-distance roulette variant) with bounded Polynomial Mutation
-     (p_m = 1/D, eta_m = 20, equal strength to NSGA-II) and post-repair velocity damping (0.5x).
-  6. Unconfounded, leak-free progressive ablation with unified progress tau = nfes / max_nfes,
-     unified exploration annealing sigma_exp = 55.0 * (1.0 - 0.80 * tau), and unified guidance
-     step r_step ~ U(0.40, 1.05):
-       - QGA-Base : fixed scalar rotation angle (0.030, three-state update), random archive guide
-       - IMQGA-v1 : + dimension-wise direction-aware three-state adaptive quantum rotation gate
-       - IMQGA-v2 : + crowding-distance binary tournament guidance & fixed stagnation Q-angle damping
-       - IMQGA    : + within-budget (last 400 NFEs) directional Pareto-front refinement
-  7. Scale-normalized duplicate filtering in external archive update, direct geometric corridor
-     classification (South_Corridor_Count), nonparametric Median/IQR + Rank-biserial effect sizes,
-     theta-dynamics diagnostics, and reference-front P* contribution audit.
+  5. Fair SMPSO/OMOPSO-compliant MOPSO: domain boundary [25, 975] rebound damping (vel *= -0.5)
+     BEFORE bounded polynomial mutation applied strictly to 15% of particles (6/40), followed
+     by EDF obstacle repair and 0.5x post-repair velocity damping.
+  6. Streamlined two-module IMQGA & strictly monotonic 3-variant ablation (unified tau = nfes / max_nfes,
+     unified sigma_exp = 55.0 * (1.0 - 0.80 * tau), unified lambda_step ~ U(0.40, 1.05)):
+       - QGA-Base       : fixed scalar three-state rotation angle (0.030 rad), random archive guide
+       - IMQGA-noRefine : + three-state dimension-wise adaptive quantum rotation gate & crowding-distance
+                            binary tournament guidance
+       - IMQGA          : + within-budget (last 400 NFEs) directional Pareto-front refinement
+     Runtime assertions verify exact MaxNFEs = 4000 and 0.000000 HV deviation for NFE <= 3600 between
+     (IMQGA vs IMQGA-noRefine) and (NSGA-II+Refine vs NSGA-II).
+  7. Deterministic even-N lower-median representative run selection (index (N - 1) // 2 = 14 for N = 30),
+     scale-normalized archive duplicate filtering, Holm-Bonferroni correction (main K=3, ablation K=2),
+     and Rank-biserial effect sizes.
 """
 
 import argparse
@@ -95,10 +97,10 @@ def build_windfarm_environment():
     substations = [make_rotated_rect(cx, cy, w, h, ang) for cx, cy, w, h, ang in substation_specs]
 
     # Exact analytic divergence-free ocean current field via Gaussian stream-function eddies
-    # psi(x, y) = u0*y - v0*x + A_w*sin(k_w*x)*cos(k_w*y)
+    # Psi(x, y) = u0*y - v0*x + A_w*sin(k_w*x)*cos(k_w*y)
     #             + sum_{i=1}^3 gamma_i * exp(-((x - x_i)^2 + (y - y_i)^2) / (2*sigma_i^2))
     # where u0 = 0.48, v0 = 0.40, A_w = 28.0, k_w = pi/1000.
-    # U = dpsi/dy, V = -dpsi/dx  ==>  dU/dx + dV/dy == 0 identically everywhere.
+    # U = dPsi/dy, V = -dPsi/dx  ==>  dU/dx + dV/dy == 0 identically everywhere.
     x = np.linspace(0.0, 1000.0, 101)
     y = np.linspace(0.0, 1000.0, 101)
     X, Y = np.meshgrid(x, y)
@@ -108,7 +110,6 @@ def build_windfarm_environment():
     dpsi_dy = u0 - 28.0 * k_wave * np.sin(k_wave * X) * np.sin(k_wave * Y)
     dpsi_dx = -v0 + 28.0 * k_wave * np.cos(k_wave * X) * np.cos(k_wave * Y)
 
-    # Three Gaussian stream-function eddies: (x_i, y_i, gamma_i, sigma_i)
     eddies = [
         (290.0, 690.0, -165.0, 185.0),
         (710.0, 310.0, 165.0, 185.0),
@@ -156,11 +157,6 @@ class WindFarmEvaluator:
         self.obs_union = unary_union(turbines + shoals + substations)
         self.safety_union = unary_union([p.buffer(safety_margin, join_style="round") for p in (turbines + shoals + substations)])
 
-        # Unit left-normal (northward) to the start-goal diagonal for geometric corridor classification
-        sg_vec = self.goal - self.start
-        sg_len = float(np.hypot(sg_vec[0], sg_vec[1]))
-        self.sg_normal_north = np.array([-sg_vec[1] / sg_len, sg_vec[0] / sg_len])
-
         # Exact continuous-boundary signed Euclidean Distance Field on 401x401 grid (res = 2.5 m)
         self.edf_res = 2.5
         gx = np.linspace(0.0, 1000.0, 401)
@@ -202,11 +198,6 @@ class WindFarmEvaluator:
         s = np.broadcast_to(self.start, (P, 1, 2))
         g = np.broadcast_to(self.goal, (P, 1, 2))
         return np.einsum("nm,pmd->pnd", self.B, np.concatenate([s, pop_wp, g], axis=1))
-
-    def normal_offset_mean(self, curve):
-        """Mean signed normal offset (m) relative to start-goal diagonal (>0 north/favorable, <0 south/adverse)."""
-        rel = curve - self.start[None, :]
-        return float(np.mean(rel @ self.sg_normal_north))
 
     def repair_batch(self, pop_wp, n_steps=16):
         """Unified EDF-gradient obstacle repair + mild hairpin smoothing shared by ALL MO algorithms."""
@@ -260,8 +251,6 @@ class WindFarmEvaluator:
         d_curve = self.edf_interp(curves[..., ::-1])
         d_mids = 0.5 * (d_curve[:, :-1] + d_curve[:, 1:])
 
-        # Hard constraints: unified clearance >= 18.0 m, domain margin [15, 985] m,
-        # thruster water-relative speed <= 2.8 m/s, discrete curvature kappa_k <= 1 / R_min
         viol_obs = np.maximum(0.0, self.req_clearance - d_curve)
         viol_bnd = (
             np.maximum(0.0, 15.0 - curves[..., 0]) + np.maximum(0.0, curves[..., 0] - 985.0)
@@ -345,7 +334,7 @@ class WindFarmEvaluator:
 
 
 # ==============================================================================
-# 3. Vectorized Multi-Objective Utilities (NDS, Crowding, Exact 3D HV, HV_20, IGD)
+# 3. Vectorized Multi-Objective Utilities (NDS, Crowding, Exact 3D HV, IGD)
 # ==============================================================================
 
 def constrained_dominates(o1, c1, o2, c2):
@@ -404,52 +393,39 @@ def crowding_distance(objs, front):
     return cd
 
 
-def update_archive(arch_wp, arch_obj, cand_wp, cand_obj, cand_cv, max_size=40, return_keep_idx=False):
+def update_archive(arch_wp, arch_obj, cand_wp, cand_obj, cand_cv, max_size=40):
     """Vectorized non-dominated archive update with scale-normalized duplicate filtering and crowding truncation."""
     feas = cand_cv == 0.0
     if not np.any(feas):
-        if return_keep_idx:
-            return arch_wp, arch_obj, np.arange(len(arch_obj), dtype=int)
         return arch_wp, arch_obj
     c_wp, c_obj = cand_wp[feas], cand_obj[feas]
     all_wp = c_wp if len(arch_obj) == 0 else np.concatenate([arch_wp, c_wp], axis=0)
     all_obj = c_obj if len(arch_obj) == 0 else np.concatenate([arch_obj, c_obj], axis=0)
-    orig_idx = np.arange(len(all_obj), dtype=int)
 
     N = len(all_obj)
     if N > 1:
         diff = all_obj[:, None, :] - all_obj[None, :, :]
         le = np.all(diff <= 0.0, axis=2)
         lt = np.any(diff < 0.0, axis=2)
-        dom = le & lt  # dom[j, i] means j dominates i
+        dom = le & lt
         np.fill_diagonal(dom, False)
         dominated = np.any(dom, axis=0)
 
-        # Scale-normalized duplicate filtering (avoids mixing L~1230 and R~0.16 on a single absolute tolerance)
         span = np.ptp(all_obj, axis=0)
         scale = np.where(span > 1e-12, span, np.maximum(np.abs(all_obj.mean(axis=0)), 1.0))
         norm_diff = np.abs(diff) / scale[None, None, :]
         close = np.all(norm_diff <= 1e-5, axis=2)
         dup_earlier = np.any(np.tril(close, k=-1), axis=1)
         keep = ~(dominated | dup_earlier)
-        nd_wp, nd_obj, nd_idx = all_wp[keep], all_obj[keep], orig_idx[keep]
+        nd_wp, nd_obj = all_wp[keep], all_obj[keep]
     else:
-        nd_wp, nd_obj, nd_idx = all_wp, all_obj, orig_idx
+        nd_wp, nd_obj = all_wp, all_obj
 
     if len(nd_obj) > max_size:
         cd = crowding_distance(nd_obj, np.arange(len(nd_obj)))
         top = np.argsort(cd)[::-1][:max_size]
-        nd_wp, nd_obj, nd_idx = nd_wp[top], nd_obj[top], nd_idx[top]
-    if return_keep_idx:
-        return nd_wp, nd_obj, nd_idx
+        nd_wp, nd_obj = nd_wp[top], nd_obj[top]
     return nd_wp, nd_obj
-
-
-def truncate_equal_k(objs, k=20):
-    if len(objs) <= k:
-        return objs
-    cd = crowding_distance(objs, np.arange(len(objs)))
-    return objs[np.argsort(cd)[::-1][:k]]
 
 
 def compute_hv_3d(objs, ref_point, norm_min, norm_max):
@@ -511,14 +487,14 @@ def entropy_topsis_select(objs):
 def holm_bonferroni(p_dict):
     """Apply Holm-Bonferroni step-down multiplicity correction to a dict {name: raw_p}."""
     valid_items = [(k, v) for k, v in p_dict.items() if np.isfinite(v)]
-    m = len(valid_items)
-    if m == 0:
+    K = len(valid_items)
+    if K == 0:
         return {k: np.nan for k in p_dict}
     sorted_items = sorted(valid_items, key=lambda kv: kv[1])
     adj = {}
     running_max = 0.0
     for idx, (k, p_raw) in enumerate(sorted_items):
-        p_adj = min(1.0, p_raw * (m - idx))
+        p_adj = min(1.0, p_raw * (K - idx))
         running_max = max(running_max, p_adj)
         adj[k] = running_max
     return {k: adj.get(k, np.nan) for k in p_dict}
@@ -536,7 +512,7 @@ def rank_biserial_paired(diff):
 
 
 # ==============================================================================
-# 4. Algorithms (Unified Bounds [25, 975], Upgraded MOPSO, Unconfounded Ablation)
+# 4. Algorithms (Unified Bounds [25, 975], Fair SMPSO MOPSO, Two-Module IMQGA)
 # ==============================================================================
 
 def run_astar(ev):
@@ -635,14 +611,7 @@ def run_directional_archive_refine(ev, rng, arch_wp, arch_obj, nfes, max_nfes, h
 
 
 def bounded_sbx_crossover(p1, p2, rng, p_c=0.9, eta_c=15.0, xl=25.0, xu=975.0):
-    """
-    Standard Deb (2002) bounded Simulated Binary Crossover (SBX), vectorized:
-      - Defensive clipping to [xl, xu] eliminating any risk of alpha1/alpha2 < 0
-      - Pair-level crossover probability p_c
-      - Per-variable crossover probability 0.5
-      - Bounded alpha/beta_q computation wrt [xl, xu]
-      - Per-variable 0.5 child swap preserving building-block recombination
-    """
+    """Standard Deb (2002) bounded Simulated Binary Crossover (SBX), vectorized with entry clip."""
     p1 = np.clip(p1, xl, xu)
     p2 = np.clip(p2, xl, xu)
     n_pairs = p1.shape[0]
@@ -661,7 +630,6 @@ def bounded_sbx_crossover(p1, p2, rng, p_c=0.9, eta_c=15.0, xl=25.0, xu=975.0):
     u = rng.random(y1.shape)
     exp_inv = 1.0 / (eta_c + 1.0)
 
-    # Lower-bounded child
     beta1 = 1.0 + 2.0 * (y1 - xl) / dy
     alpha1 = 2.0 - np.power(beta1, -(eta_c + 1.0))
     betaq1 = np.where(u <= (1.0 / alpha1),
@@ -669,7 +637,6 @@ def bounded_sbx_crossover(p1, p2, rng, p_c=0.9, eta_c=15.0, xl=25.0, xu=975.0):
                       np.power(1.0 / np.maximum(2.0 - u * alpha1, 1e-15), exp_inv))
     ch1 = np.clip(0.5 * ((y1 + y2) - betaq1 * dy), xl, xu)
 
-    # Upper-bounded child
     beta2 = 1.0 + 2.0 * (xu - y2) / dy
     alpha2 = 2.0 - np.power(beta2, -(eta_c + 1.0))
     betaq2 = np.where(u <= (1.0 / alpha2),
@@ -677,7 +644,6 @@ def bounded_sbx_crossover(p1, p2, rng, p_c=0.9, eta_c=15.0, xl=25.0, xu=975.0):
                       np.power(1.0 / np.maximum(2.0 - u * alpha2, 1e-15), exp_inv))
     ch2 = np.clip(0.5 * ((y1 + y2) + betaq2 * dy), xl, xu)
 
-    # Per-variable 0.5 child swap (Deb 2002)
     swap = rng.random(y1.shape) < 0.5
     c1[do_var] = np.where(swap, ch2, ch1)
     c2[do_var] = np.where(swap, ch1, ch2)
@@ -768,14 +734,20 @@ def run_nsga2(ev, seed, max_nfes=4000, pop_size=40, use_local_refine=False):
 
 
 def run_mopso(ev, seed, max_nfes=4000, pop_size=40):
-    """Upgraded Crowding-roulette MOPSO with adaptive velocity clamping (65.0 -> 35.75 m/iter),
-    bounded Polynomial Mutation (eta_m=20, p_m=1/D matching NSGA-II), and post-repair 0.5x velocity damping."""
+    """Fair SMPSO/OMOPSO-compliant Crowding-roulette MOPSO:
+      - Adaptive velocity clamping (65.0 -> 35.75 m/iter)
+      - Domain boundary rebound damping (vel[hit_bnd] *= -0.5) on [25, 975] BEFORE turbulence
+      - Bounded Polynomial Mutation (eta_m=20, p_m=1/D) restricted strictly to 15% of particles (6/40)
+      - EDF obstacle repair followed by 0.5x velocity damping on repaired control points
+    """
     rng = np.random.default_rng(seed)
     pos = _init_pop(ev, pop_size, rng)
     vel = rng.uniform(-25.0, 25.0, size=pos.shape)
     objs, cv = ev.evaluate_batch(pos)
     nfes = pop_size
     p_m = 1.0 / (2.0 * ev.n_wp)
+    n_mut = max(1, int(round(0.15 * pop_size)))
+    mut_idx = np.arange(n_mut)
 
     pbest_pos, pbest_obj, pbest_cv = pos.copy(), objs.copy(), cv.copy()
     arch_wp, arch_obj = update_archive(np.empty((0, ev.n_wp, 2)), np.empty((0, 3)), pos, objs, cv)
@@ -800,8 +772,12 @@ def run_mopso(ev, seed, max_nfes=4000, pop_size=40):
         vel = np.clip(vel, -v_max, v_max)
         pos = pos + vel
 
-        # Equal-strength bounded Polynomial Mutation matching NSGA-II (avoids structural baseline weakening)
-        pos = bounded_polynomial_mutation(pos, rng, p_m=p_m, eta_m=20.0, xl=ev.xl, xu=ev.xu)
+        hit_bnd = (pos < ev.xl) | (pos > ev.xu)
+        if np.any(hit_bnd):
+            vel[hit_bnd] *= -0.5
+            pos = np.clip(pos, ev.xl, ev.xu)
+
+        pos[mut_idx] = bounded_polynomial_mutation(pos[mut_idx], rng, p_m=p_m, eta_m=20.0, xl=ev.xl, xu=ev.xu)
 
         pos_before = pos.copy()
         pos = ev.repair_batch(pos)
@@ -829,19 +805,19 @@ def run_mopso(ev, seed, max_nfes=4000, pop_size=40):
 
 
 def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
-                      use_adaptive_qgate=True, use_qnot_crowding=True, use_local_refine=True):
+                      use_adaptive_guided=True, use_local_refine=True):
     """
-    Unconfounded, leak-free progressive ablation hierarchy.
+    Streamlined two-module IMQGA & 3-variant progressive ablation hierarchy.
     ALL quantum variants share identical base skeleton:
       - tau = nfes / max_nfes
       - sigma_exp = 55.0 * (1.0 - 0.80 * tau)
-      - r_step ~ U(0.40, 1.05)
-      - Three-state constrained dominance update (eliminating non-dominated negative drift)
-    Progressive modules:
-      - QGA-Base : fixed scalar rotation angle (0.030), random archive guide
-      - IMQGA-v1 : + dimension-wise direction-aware three-state adaptive quantum rotation gate
-      - IMQGA-v2 : + crowding-distance binary tournament guidance & fixed stagnation Q-angle damping
-      - IMQGA    : + within-budget directional Pareto-front refinement (last 400 NFEs: 3600 -> 4000)
+      - lambda_step ~ U(0.40, 1.05)
+      - Three-state constrained dominance update (no redundant Q-NOT operator)
+    Variants:
+      - QGA-Base       : fixed scalar three-state rotation angle (0.030 rad), random archive guide
+      - IMQGA-noRefine : + three-state dimension-wise adaptive quantum rotation gate & crowding-distance
+                           binary tournament guidance
+      - IMQGA          : + within-budget directional Pareto-front refinement (last 400 NFEs: 3600 -> 4000)
     """
     rng = np.random.default_rng(seed)
     refine_budget = 400 if use_local_refine else 0
@@ -849,7 +825,6 @@ def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
 
     pop = _init_pop(ev, pop_size, rng)
     theta = np.full(pop.shape, np.pi / 4.0)
-    stagnation = np.zeros(pop_size, dtype=int)
     objs, cv = ev.evaluate_batch(pop)
     nfes = pop_size
 
@@ -860,7 +835,7 @@ def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
     while nfes < evo_budget:
         tau = nfes / max_nfes
         if len(arch_wp) > 0:
-            if use_qnot_crowding:
+            if use_adaptive_guided:
                 cd = crowding_distance(arch_obj, np.arange(len(arch_obj)))
                 if len(arch_wp) >= 2:
                     idx1 = rng.integers(0, len(arch_wp), size=pop_size)
@@ -878,23 +853,10 @@ def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
             top3 = np.argsort(cv)[:3]
             guide = pop[rng.choice(top3, size=pop_size)]
 
-        # Pre-observation stagnation-triggered quantum-angle damping recovery (fixed: reset only if >=1 dim triggered)
-        if use_qnot_crowding:
-            stalled = stagnation >= 5
-            if np.any(stalled):
-                p_not = 0.08 * (1.0 - 0.5 * tau)
-                not_mask = stalled[:, None, None] & (rng.random(pop.shape) < p_not)
-                triggered = np.any(not_mask, axis=(1, 2))
-                if np.any(triggered):
-                    theta = np.where(not_mask, 0.5 * theta + 0.5 * (np.pi / 4.0), theta)
-                    stagnation[triggered] = 0
-
-        # Measurement (exploitation) probability a_j = sin^2(theta_j)
         prob_exploit = np.sin(theta) ** 2
-        r_step = rng.uniform(0.40, 1.05, size=pop.shape)
-        # Unified Gaussian exploration annealing across ALL quantum variants (eliminates factor confounding)
+        lambda_step = rng.uniform(0.40, 1.05, size=pop.shape)
         sigma_exp = 55.0 * (1.0 - 0.80 * tau)
-        child = pop + prob_exploit * (guide - pop) * r_step + rng.normal(0.0, sigma_exp, size=pop.shape) * (1.0 - prob_exploit)
+        child = pop + prob_exploit * (guide - pop) * lambda_step + rng.normal(0.0, sigma_exp, size=pop.shape) * (1.0 - prob_exploit)
 
         child = ev.repair_batch(child)
         batch_n = min(pop_size, evo_budget - nfes)
@@ -902,25 +864,20 @@ def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
         nfes += batch_n
         arch_wp, arch_obj = update_archive(arch_wp, arch_obj, child[:batch_n], c_obj, c_cv)
 
-        d_theta = (0.070 * (1.0 - 0.45 * tau)) if use_adaptive_qgate else 0.030
+        d_theta = (0.070 * (1.0 - 0.45 * tau)) if use_adaptive_guided else 0.030
         for i in range(batch_n):
             c_dom_p = constrained_dominates(c_obj[i], c_cv[i], objs[i], cv[i])
             p_dom_c = constrained_dominates(objs[i], cv[i], c_obj[i], c_cv[i])
-            if use_adaptive_qgate:
-                # Strict three-state dimension-wise direction-aware quantum rotation gate
+            if use_adaptive_guided:
                 aligned = ((child[i] - pop[i]) * (guide[i] - pop[i])) > 0.0
                 if c_dom_p:
-                    # State 1: offspring strictly constrained-dominates parent
                     step_mat = np.where(aligned, d_theta, -0.5 * d_theta)
                 elif p_dom_c:
-                    # State 2: parent strictly constrained-dominates offspring
                     step_mat = np.where(aligned, -0.30 * d_theta, 0.25 * d_theta)
                 else:
-                    # State 3: mutually non-dominated (Pareto same-front progress) -> mild positive reinforcement along aligned dims
                     step_mat = np.where(aligned, 0.35 * d_theta, 0.0)
                 theta[i] = np.clip(theta[i] + step_mat, 0.08, np.pi / 2.0 - 0.08)
             else:
-                # Three-state fixed-step scalar rotation for QGA-Base (isolates dimension-wise adaptive gate cleanly)
                 if c_dom_p:
                     delta_s = d_theta
                 elif p_dom_c:
@@ -931,12 +888,8 @@ def run_imqga_variant(ev, seed, max_nfes=4000, pop_size=40,
 
             if c_dom_p:
                 pop[i], objs[i], cv[i] = child[i], c_obj[i], c_cv[i]
-                stagnation[i] = 0
             elif (not p_dom_c and c_cv[i] == 0.0 and cv[i] == 0.0 and rng.random() < 0.30):
                 pop[i], objs[i], cv[i] = child[i], c_obj[i], c_cv[i]
-                stagnation[i] = 0
-            else:
-                stagnation[i] += 1
 
         if nfes == 400:
             theta_diag["early"] = (float(np.mean(theta)), float(np.mean(np.sin(theta) ** 2)))
@@ -988,15 +941,13 @@ def main():
         ("NSGA-II", lambda s: run_nsga2(ev, s, max_nfes=max_nfes, use_local_refine=False)),
         ("NSGA-II+Refine", lambda s: run_nsga2(ev, s, max_nfes=max_nfes, use_local_refine=True)),
         ("MOPSO", lambda s: run_mopso(ev, s, max_nfes=max_nfes)),
-        ("QGA-Base", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_qgate=False, use_qnot_crowding=False, use_local_refine=False)),
-        ("IMQGA-v1", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_qgate=True, use_qnot_crowding=False, use_local_refine=False)),
-        ("IMQGA-v2", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_qgate=True, use_qnot_crowding=True, use_local_refine=False)),
-        ("IMQGA", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_qgate=True, use_qnot_crowding=True, use_local_refine=True)),
+        ("QGA-Base", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=False, use_local_refine=False)),
+        ("IMQGA-noRefine", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=True, use_local_refine=False)),
+        ("IMQGA", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=True, use_local_refine=True)),
     ]
 
     all_results = {name: [] for name, _ in algo_specs}
     all_pareto_pool = []
-    all_pareto_src = []
     algo_timings = {}
     theta_diags = {name: [] for name, _ in algo_specs}
 
@@ -1011,15 +962,13 @@ def main():
                 theta_diags[name].append(t_diag)
             if len(arch_obj) > 0:
                 all_pareto_pool.append(arch_obj)
-                all_pareto_src.extend([name] * len(arch_obj))
         dt_algo = time.time() - ta
         algo_timings[name] = dt_algo / n_runs
         print(f"  Completed {name:<15s} ({n_runs} runs x {max_nfes} NFEs, verified) in {dt_algo:.2f} s ({dt_algo/n_runs:.3f} s/run)")
 
-    # Print theta-dynamics diagnostic summary for all quantum variants
     print("\n=== QUANTUM ANGLE (theta) & EXPLOITATION PROBABILITY (a_j = sin^2 theta) DIAGNOSTICS ===")
     theta_summary = {}
-    for name in ["QGA-Base", "IMQGA-v1", "IMQGA-v2", "IMQGA"]:
+    for name in ["QGA-Base", "IMQGA-noRefine", "IMQGA"]:
         ds = theta_diags[name]
         if ds:
             e_th = float(np.mean([d["early"][0] for d in ds]))
@@ -1033,28 +982,18 @@ def main():
                 "mid_theta": round(m_th, 4), "mid_a": round(m_a, 4),
                 "late_theta": round(l_th, 4), "late_a": round(l_a, 4),
             }
-            print(f"  {name:<10s} | Early(400): theta={e_th:.4f} rad, a={e_a:.4f} | Mid(2000): theta={m_th:.4f} rad, a={m_a:.4f} | Late(end): theta={l_th:.4f} rad, a={l_a:.4f}")
+            print(f"  {name:<15s} | Early(400): theta={e_th:.4f} rad, a={e_a:.4f} | Mid(2000): theta={m_th:.4f} rad, a={m_a:.4f} | Late(end): theta={l_th:.4f} rad, a={l_a:.4f}")
 
     pool_obj = np.vstack(all_pareto_pool)
-    pool_src = np.array(all_pareto_src)
     norm_min = pool_obj.min(axis=0)
     norm_max_98 = np.percentile(pool_obj, 98, axis=0)
     norm_max_100 = pool_obj.max(axis=0)
     ref_pt = np.array([1.1, 1.1, 1.1])
 
-    _, ref_front, ref_keep_idx = update_archive(
+    _, ref_front = update_archive(
         np.empty((0, 1, 2)), np.empty((0, 3)),
-        np.zeros((len(pool_obj), 1, 2)), pool_obj, np.zeros(len(pool_obj)), max_size=200,
-        return_keep_idx=True
+        np.zeros((len(pool_obj), 1, 2)), pool_obj, np.zeros(len(pool_obj)), max_size=200
     )
-    ref_src = pool_src[ref_keep_idx]
-    ref_contrib = {}
-    print(f"\n=== REFERENCE FRONT P* COMPOSITION (N = {len(ref_front)}) ===")
-    for name, _ in algo_specs:
-        cnt = int(np.sum(ref_src == name))
-        pct = 100.0 * cnt / max(len(ref_front), 1)
-        ref_contrib[name] = {"count": cnt, "pct": round(pct, 2)}
-        print(f"  {name:<15s}: {cnt:3d} / {len(ref_front)} ({pct:5.2f}%)")
 
     raw_rows = []
     hv_curves = {}
@@ -1070,7 +1009,6 @@ def main():
             feas = len(arch_obj) > 0
             hv_val = compute_hv_3d(arch_obj, ref_pt, norm_min, norm_max_98) if feas else 0.0
             hv_100 = compute_hv_3d(arch_obj, ref_pt, norm_min, norm_max_100) if feas else 0.0
-            hv20_val = compute_hv_3d(truncate_equal_k(arch_obj, 20), ref_pt, norm_min, norm_max_98) if feas else 0.0
             igd_val = compute_igd(arch_obj, ref_front, norm_min, norm_max_98) if feas else np.nan
             igd_100 = compute_igd(arch_obj, ref_front, norm_min, norm_max_100) if feas else np.nan
 
@@ -1083,39 +1021,33 @@ def main():
             if feas:
                 knee_i, _ = entropy_topsis_select(arch_obj)
                 best_obj, best_wp = arch_obj[knee_i], arch_wp[knee_i]
-                knee_curve = ev.decode_batch(best_wp[None, :, :])[0]
-                norm_off = ev.normal_offset_mean(knee_curve)
-                south_corridor = int(norm_off < 0.0)
             else:
                 best_obj, best_wp = np.array([np.nan, np.nan, np.nan]), None
-                norm_off = np.nan
-                south_corridor = 0
 
             raw_rows.append({
                 "Algorithm": name, "Seed": s, "Feasible": int(feas), "Archive_Size": len(arch_obj),
-                "HV": hv_val, "HV_100": hv_100, "HV_20": hv20_val, "IGD": igd_val, "IGD_100": igd_100,
+                "HV": hv_val, "HV_100": hv_100, "IGD": igd_val, "IGD_100": igd_100,
                 "Length_m": float(best_obj[0]), "E_drag_kJ": float(best_obj[1]), "Risk_R": float(best_obj[2]),
-                "Normal_Offset_m": round(norm_off, 2) if np.isfinite(norm_off) else np.nan,
-                "South_Corridor": south_corridor,
             })
             run_entries.append((hv_val, best_wp, arch_obj, s))
 
         hv_curves[name] = hv_mat
         feas_entries = [e for e in run_entries if e[1] is not None]
-        med_hv = float(np.median([e[0] for e in feas_entries]))
-        rep = min(feas_entries, key=lambda e: abs(e[0] - med_hv))
+        # Deterministic even-N lower-median rule: sort by (HV, Seed) and take index (N - 1) // 2 (14 for N=30)
+        feas_sorted = sorted(feas_entries, key=lambda e: (e[0], e[3]))
+        rep = feas_sorted[(len(feas_sorted) - 1) // 2]
         rep_paths[name] = ev.decode_batch(rep[1][None, :, :])[0]
         rep_fronts[name] = rep[2]
         rep_seeds[name] = rep[3]
 
     # Verify zero annealing-progress leakage before NFE=3600
     pre_mask = nfe_grid <= 3600
-    diff_imqga_v2 = float(np.max(np.abs(hv_curves["IMQGA"][:, pre_mask] - hv_curves["IMQGA-v2"][:, pre_mask])))
+    diff_imqga_noref = float(np.max(np.abs(hv_curves["IMQGA"][:, pre_mask] - hv_curves["IMQGA-noRefine"][:, pre_mask])))
     diff_nsga2_ref = float(np.max(np.abs(hv_curves["NSGA-II+Refine"][:, pre_mask] - hv_curves["NSGA-II"][:, pre_mask])))
     print(f"\n=== ZERO-LEAKAGE CHECK (NFE <= 3600) ===")
-    print(f"  max |HV(IMQGA) - HV(IMQGA-v2)|         = {diff_imqga_v2:.6f}")
+    print(f"  max |HV(IMQGA) - HV(IMQGA-noRefine)|   = {diff_imqga_noref:.6f}")
     print(f"  max |HV(NSGA-II+Refine) - HV(NSGA-II)| = {diff_nsga2_ref:.6f}")
-    assert diff_imqga_v2 == 0.0, f"Leakage detected between IMQGA and IMQGA-v2: {diff_imqga_v2}"
+    assert diff_imqga_noref == 0.0, f"Leakage detected between IMQGA and IMQGA-noRefine: {diff_imqga_noref}"
     assert diff_nsga2_ref == 0.0, f"Leakage detected between NSGA-II+Refine and NSGA-II: {diff_nsga2_ref}"
 
     df_raw = pd.DataFrame(raw_rows)
@@ -1133,10 +1065,10 @@ def main():
         rb = rank_biserial_paired(diff)
         return pval, rb
 
-    main_baselines = ["NSGA-II", "NSGA-II+Refine", "MOPSO"]
-    ablation_baselines = ["QGA-Base", "IMQGA-v1", "IMQGA-v2"]
+    main_baselines = ["NSGA-II", "NSGA-II+Refine", "MOPSO"]        # K = 3
+    ablation_baselines = ["QGA-Base", "IMQGA-noRefine"]            # K = 2
 
-    stat_cols = ["HV", "HV_20", "IGD", "HV_100", "E_drag_kJ", "Risk_R"]
+    stat_cols = ["HV", "IGD", "HV_100", "IGD_100", "E_drag_kJ", "Risk_R"]
     p_raw = {m: {} for m in stat_cols}
     p_holm = {m: {} for m in stat_cols}
     rb_eff = {m: {} for m in ["HV", "IGD"]}
@@ -1152,23 +1084,20 @@ def main():
             p_raw[col].update(raw_fam)
             p_holm[col].update(adj_fam)
 
-    # Stepwise pairwise Wilcoxon audit (transparent reporting of every ablation & baseline transition)
     pairwise_specs = [
-        ("IMQGA-v1", "QGA-Base"),
-        ("IMQGA-v2", "IMQGA-v1"),
-        ("IMQGA", "IMQGA-v2"),
-        ("IMQGA", "IMQGA-v1"),
+        ("IMQGA-noRefine", "QGA-Base"),
+        ("IMQGA", "IMQGA-noRefine"),
         ("IMQGA", "QGA-Base"),
         ("NSGA-II+Refine", "NSGA-II"),
         ("IMQGA", "NSGA-II"),
         ("IMQGA", "NSGA-II+Refine"),
         ("IMQGA", "MOPSO"),
-        ("IMQGA-v2", "NSGA-II+Refine"),
+        ("IMQGA-noRefine", "NSGA-II+Refine"),
     ]
     pairwise_rows = []
     for na, nb in pairwise_specs:
         row_pw = {"Algo_A": na, "Algo_B": nb}
-        for col in ["HV", "HV_20", "IGD", "HV_100", "Length_m", "E_drag_kJ", "Risk_R"]:
+        for col in ["HV", "IGD", "HV_100", "Length_m", "E_drag_kJ", "Risk_R"]:
             ma = df_raw.loc[df_raw["Algorithm"] == na, col].mean()
             mb = df_raw.loc[df_raw["Algorithm"] == nb, col].mean()
             pv, rb = paired_wilcoxon_and_rb(col, na, nb)
@@ -1194,8 +1123,6 @@ def main():
             "HV_IQR": round(float(hv_q75 - hv_q25), 4),
             "HV_Min": round(float(sub["HV"].min()), 4),
             "HV100_Mean": round(sub["HV_100"].mean(), 4),
-            "HV20_Mean": round(sub["HV_20"].mean(), 4),
-            "HV20_Std": round(sub["HV_20"].std(ddof=1), 4),
             "IGD_Mean": round(sub["IGD"].mean(), 4),
             "IGD_Std": round(sub["IGD"].std(ddof=1), 4),
             "IGD_Median": round(float(sub["IGD"].median()), 4),
@@ -1208,16 +1135,12 @@ def main():
             "Risk_Mean": round(sub["Risk_R"].mean(), 4),
             "Risk_Std": round(sub["Risk_R"].std(ddof=1), 4),
             "Trap_Count_HVlt05": int((sub["HV"] < 0.50).sum()),
-            "Trap_Count_HV20lt05": int((sub["HV_20"] < 0.50).sum()),
-            "South_Corridor_Count": int(sub["South_Corridor"].sum()),
             "Avg_Time_s": round(algo_timings[name], 3),
         }
         if name != "IMQGA":
             row["p_HV_raw"] = float(f"{p_raw['HV'][name]:.3e}")
-            row["p_HV20_raw"] = float(f"{p_raw['HV_20'][name]:.3e}")
             row["p_IGD_raw"] = float(f"{p_raw['IGD'][name]:.3e}")
             row["p_HV"] = float(f"{p_holm['HV'][name]:.3e}")
-            row["p_HV20"] = float(f"{p_holm['HV_20'][name]:.3e}")
             row["p_IGD"] = float(f"{p_holm['IGD'][name]:.3e}")
             row["p_HV100"] = float(f"{p_holm['HV_100'][name]:.3e}")
             row["p_E_drag_kJ"] = float(f"{p_holm['E_drag_kJ'][name]:.3e}")
@@ -1225,26 +1148,26 @@ def main():
             row["r_HV"] = round(float(rb_eff["HV"][name]), 4)
             row["r_IGD"] = round(float(rb_eff["IGD"][name]), 4)
         else:
-            row["p_HV_raw"] = row["p_HV20_raw"] = row["p_IGD_raw"] = np.nan
-            row["p_HV"] = row["p_HV20"] = row["p_IGD"] = row["p_HV100"] = np.nan
+            row["p_HV_raw"] = row["p_IGD_raw"] = np.nan
+            row["p_HV"] = row["p_IGD"] = row["p_HV100"] = np.nan
             row["p_E_drag_kJ"] = row["p_Risk_R"] = np.nan
             row["r_HV"] = row["r_IGD"] = np.nan
         summary_rows.append(row)
 
     df_summary = pd.DataFrame(summary_rows)
-    print(f"\n=== v5 {n_runs}-RUN STATISTICAL SUMMARY (MaxNFEs = {max_nfes}, N_s = {ev.n_eval}, R_min = {ev.R_min} m) ===")
+    print(f"\n=== v5-A {n_runs}-RUN STATISTICAL SUMMARY (MaxNFEs = {max_nfes}, N_s = {ev.n_eval}, R_min = {ev.R_min} m) ===")
     cols_show = [
-        "Algorithm", "Arch_Mean", "HV_Mean", "HV_Std", "HV_Median", "HV_IQR", "HV20_Mean",
-        "IGD_Mean", "IGD_Median", "E_drag_Mean_kJ", "Risk_Mean",
-        "Trap_Count_HVlt05", "South_Corridor_Count", "p_HV", "p_IGD", "r_HV", "r_IGD"
+        "Algorithm", "Arch_Mean", "HV_Mean", "HV_Std", "HV_Median", "HV_IQR", "HV_Min",
+        "IGD_Mean", "IGD_Median", "Length_Mean_m", "E_drag_Mean_kJ", "Risk_Mean",
+        "Trap_Count_HVlt05", "p_HV", "p_IGD", "r_HV", "r_IGD"
     ]
     print(df_summary[cols_show].to_string(index=False))
 
-    print("\n=== v5 PAIRWISE WILCOXON AUDIT (RAW TWO-SIDED p-VALUES & RANK-BISERIAL r) ===")
+    print("\n=== v5-A PAIRWISE WILCOXON AUDIT (RAW TWO-SIDED p-VALUES & RANK-BISERIAL r) ===")
     print(df_pairwise[["Algo_A", "Algo_B", "diff_HV", "p_HV", "r_HV", "diff_IGD", "p_IGD", "r_IGD", "p_E_drag_kJ", "p_Risk_R"]].to_string(index=False))
 
     rep_rows = []
-    print("\n=== v5 REPRESENTATIVE PATHS EXACT SHAPELY AUDIT ===")
+    print("\n=== v5-A REPRESENTATIVE PATHS EXACT SHAPELY AUDIT ===")
     for name in ["A*", "NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"]:
         m = ev.evaluate_single_polyline_exact(rep_paths[name], is_piecewise_grid=(name == "A*"))
         rep_rows.append({"Algorithm": name, "Rep_Seed": rep_seeds[name], **m})
@@ -1277,7 +1200,6 @@ def main():
         astar_metrics_json=np.array(json.dumps({k: (None if (isinstance(v, float) and np.isnan(v)) else v) for k, v in m_astar.items()})),
         current_speed_range=np.array([float(speed_grid.min()), float(speed_grid.max())]),
         current_scale=np.array(float(current_scale)),
-        ref_front_contrib_json=np.array(json.dumps(ref_contrib)),
         theta_diag_json=np.array(json.dumps(theta_summary)),
         rep_seeds_json=np.array(json.dumps(rep_seeds)),
         X=X, Y=Y, U=U, V=V,
@@ -1289,14 +1211,14 @@ def main():
         nfe_grid=nfe_grid,
         hv_nsga2=hv_curves["NSGA-II"], hv_nsga2_ref=hv_curves["NSGA-II+Refine"],
         hv_mopso=hv_curves["MOPSO"],
-        hv_qgabase=hv_curves["QGA-Base"], hv_imqga_v1=hv_curves["IMQGA-v1"],
-        hv_imqga_v2=hv_curves["IMQGA-v2"], hv_imqga=hv_curves["IMQGA"],
+        hv_qgabase=hv_curves["QGA-Base"], hv_imqga_noref=hv_curves["IMQGA-noRefine"],
+        hv_imqga=hv_curves["IMQGA"],
     )
 
     xlsx_path = out_dir / "windfarm_experiment_results.xlsx"
     with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
         df_summary[df_summary["Algorithm"].isin(["NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"])].to_excel(writer, sheet_name="1_Main_Comparison_30Runs", index=False)
-        df_summary[df_summary["Algorithm"].isin(["QGA-Base", "IMQGA-v1", "IMQGA-v2", "IMQGA"])].to_excel(writer, sheet_name="2_Ablation_Study_30Runs", index=False)
+        df_summary[df_summary["Algorithm"].isin(["QGA-Base", "IMQGA-noRefine", "IMQGA"])].to_excel(writer, sheet_name="2_Ablation_Study_30Runs", index=False)
         df_pairwise.to_excel(writer, sheet_name="2b_Pairwise_Wilcoxon_Audit", index=False)
         df_rep.to_excel(writer, sheet_name="3_Representative_Paths", index=False)
         df_raw.to_excel(writer, sheet_name="4_All_Raw_30Runs", index=False)
@@ -1309,8 +1231,8 @@ def main():
     df_raw.to_csv(out_dir / "windfarm_results_30runs.csv", index=False)
     df_summary.to_csv(out_dir / "windfarm_summary_30runs.csv", index=False)
     df_pairwise.to_csv(out_dir / "windfarm_pairwise_wilcoxon.csv", index=False)
-    print(f"\nSaved all v5 outputs to {out_dir}")
-    print(f"Total v5 benchmark runtime: {time.time() - t0:.1f} s")
+    print(f"\nSaved all v5-A outputs to {out_dir}")
+    print(f"Total v5-A benchmark runtime: {time.time() - t0:.1f} s")
 
 
 if __name__ == "__main__":
