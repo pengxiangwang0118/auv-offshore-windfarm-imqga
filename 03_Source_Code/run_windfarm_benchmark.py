@@ -484,6 +484,35 @@ def entropy_topsis_select(objs):
     return int(np.argmax(c)), c
 
 
+def compute_topsis_3obj(decision_matrix):
+    """Compute 3-cost-objective TOPSIS closeness under entropy weights and equal weights.
+    decision_matrix: shape (m, 3) with columns [L, E_drag, R] (all cost-type, smaller is better).
+    Returns: (c_entropy, c_equal, w_entropy)
+    """
+    X = np.asarray(decision_matrix, dtype=float)
+    m = X.shape[0]
+    x_min = X.min(axis=0)
+    x_max = X.max(axis=0)
+    span = np.where(x_max - x_min > 1e-12, x_max - x_min, 1.0)
+    R_norm = (x_max - X) / span
+
+    col_sum = np.maximum(R_norm.sum(axis=0), 1e-12)
+    P = R_norm / col_sum
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ent = -np.sum(np.where(P > 0.0, P * np.log(P), 0.0), axis=0) / np.log(m)
+    d = np.maximum(1.0 - ent, 1e-12)
+    w_ent = d / d.sum()
+    w_eq = np.full(X.shape[1], 1.0 / X.shape[1], dtype=float)
+
+    def _closeness(w):
+        V = R_norm * w[None, :]
+        d_pos = np.linalg.norm(V - V.max(axis=0), axis=1)
+        d_neg = np.linalg.norm(V - V.min(axis=0), axis=1)
+        return d_neg / np.maximum(d_pos + d_neg, 1e-12)
+
+    return _closeness(w_ent), _closeness(w_eq), w_ent
+
+
 def holm_bonferroni(p_dict):
     """Apply Holm-Bonferroni step-down multiplicity correction to a dict {name: raw_p}."""
     valid_items = [(k, v) for k, v in p_dict.items() if np.isfinite(v)]
@@ -1154,14 +1183,72 @@ def main():
             row["r_HV"] = row["r_IGD"] = np.nan
         summary_rows.append(row)
 
-    df_summary = pd.DataFrame(summary_rows)
+    # --- 3-Objective Decision-Level TOPSIS Evaluation (5x3 Matrix: A* + 4 Main MO Algorithms) ---
+    topsis_algos = ["A*", "NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"]
+    topsis_mat = []
+    for nm in topsis_algos:
+        if nm == "A*":
+            topsis_mat.append([float(m_astar["L"]), float(m_astar["E_drag_kJ"]), float(m_astar["R"])])
+        else:
+            sub_t = df_raw[df_raw["Algorithm"] == nm]
+            topsis_mat.append([float(sub_t["Length_m"].mean()), float(sub_t["E_drag_kJ"].mean()), float(sub_t["Risk_R"].mean())])
+    c_topsis_ent, c_topsis_eq, w_topsis_ent = compute_topsis_3obj(topsis_mat)
+    topsis_ent_map = {nm: round(float(val), 4) for nm, val in zip(topsis_algos, c_topsis_ent)}
+    topsis_eq_map = {nm: round(float(val), 4) for nm, val in zip(topsis_algos, c_topsis_eq)}
+    w_L_ent, w_E_ent, w_R_ent = [round(float(v), 4) for v in w_topsis_ent]
+    topsis_main_payload = {
+        "algorithms": topsis_algos,
+        "weights_entropy": {"w_L": w_L_ent, "w_E": w_E_ent, "w_R": w_R_ent},
+        "TOPSIS_Entropy": topsis_ent_map,
+        "TOPSIS_Equal": topsis_eq_map,
+    }
+
+    # Prepend A* deterministic row and attach TOPSIS columns to summary_rows
+    astar_summary_row = {
+        "Algorithm": "A*",
+        "Feasible_Rate_%": 100.0,
+        "Arch_Mean": np.nan,
+        "HV_Mean": np.nan, "HV_Std": np.nan, "HV_Median": np.nan, "HV_IQR": np.nan, "HV_Min": np.nan,
+        "HV100_Mean": np.nan,
+        "IGD_Mean": np.nan, "IGD_Std": np.nan, "IGD_Median": np.nan, "IGD_IQR": np.nan, "IGD100_Mean": np.nan,
+        "Length_Mean_m": round(float(m_astar["L"]), 2), "Length_Std_m": np.nan,
+        "E_drag_Mean_kJ": round(float(m_astar["E_drag_kJ"]), 2), "E_drag_Std_kJ": np.nan,
+        "Risk_Mean": round(float(m_astar["R"]), 4), "Risk_Std": np.nan,
+        "Trap_Count_HVlt05": np.nan,
+        "Avg_Time_s": np.nan,
+        "p_HV_raw": np.nan, "p_IGD_raw": np.nan,
+        "p_HV": np.nan, "p_IGD": np.nan, "p_HV100": np.nan,
+        "p_E_drag_kJ": np.nan, "p_Risk_R": np.nan,
+        "r_HV": np.nan, "r_IGD": np.nan,
+    }
+    all_summary_rows = [astar_summary_row] + summary_rows
+    for row in all_summary_rows:
+        nm = row["Algorithm"]
+        if nm in topsis_ent_map:
+            row["TOPSIS_Entropy"] = topsis_ent_map[nm]
+            row["TOPSIS_Equal"] = topsis_eq_map[nm]
+            row["TOPSIS_w_L"] = w_L_ent
+            row["TOPSIS_w_E"] = w_E_ent
+            row["TOPSIS_w_R"] = w_R_ent
+        else:
+            row["TOPSIS_Entropy"] = np.nan
+            row["TOPSIS_Equal"] = np.nan
+            row["TOPSIS_w_L"] = np.nan
+            row["TOPSIS_w_E"] = np.nan
+            row["TOPSIS_w_R"] = np.nan
+
+    df_summary = pd.DataFrame(all_summary_rows)
     print(f"\n=== v5-A {n_runs}-RUN STATISTICAL SUMMARY (MaxNFEs = {max_nfes}, N_s = {ev.n_eval}, R_min = {ev.R_min} m) ===")
     cols_show = [
         "Algorithm", "Arch_Mean", "HV_Mean", "HV_Std", "HV_Median", "HV_IQR", "HV_Min",
         "IGD_Mean", "IGD_Median", "Length_Mean_m", "E_drag_Mean_kJ", "Risk_Mean",
-        "Trap_Count_HVlt05", "p_HV", "p_IGD", "r_HV", "r_IGD"
+        "TOPSIS_Entropy", "TOPSIS_Equal", "Trap_Count_HVlt05", "p_HV", "p_IGD"
     ]
     print(df_summary[cols_show].to_string(index=False))
+    print(f"\n=== 3-OBJECTIVE TOPSIS WEIGHTS (5x3 MAIN MATRIX) ===")
+    print(f"  Entropy weights: w_L = {w_L_ent:.4f}, w_E = {w_E_ent:.4f}, w_R = {w_R_ent:.4f}")
+    for nm in topsis_algos:
+        print(f"  {nm:<15s} | TOPSIS_Entropy = {topsis_ent_map[nm]:.4f} | TOPSIS_Equal = {topsis_eq_map[nm]:.4f}")
 
     print("\n=== v5-A PAIRWISE WILCOXON AUDIT (RAW TWO-SIDED p-VALUES & RANK-BISERIAL r) ===")
     print(df_pairwise[["Algo_A", "Algo_B", "diff_HV", "p_HV", "r_HV", "diff_IGD", "p_IGD", "r_IGD", "p_E_drag_kJ", "p_Risk_R"]].to_string(index=False))
@@ -1201,6 +1288,7 @@ def main():
         current_speed_range=np.array([float(speed_grid.min()), float(speed_grid.max())]),
         current_scale=np.array(float(current_scale)),
         theta_diag_json=np.array(json.dumps(theta_summary)),
+        topsis_main_json=np.array(json.dumps(topsis_main_payload)),
         rep_seeds_json=np.array(json.dumps(rep_seeds)),
         X=X, Y=Y, U=U, V=V,
         path_astar=rep_paths["A*"], path_nsga2=rep_paths["NSGA-II"],
@@ -1217,7 +1305,7 @@ def main():
 
     xlsx_path = out_dir / "windfarm_experiment_results.xlsx"
     with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
-        df_summary[df_summary["Algorithm"].isin(["NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"])].to_excel(writer, sheet_name="1_Main_Comparison_30Runs", index=False)
+        df_summary[df_summary["Algorithm"].isin(["A*", "NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"])].to_excel(writer, sheet_name="1_Main_Comparison_30Runs", index=False)
         df_summary[df_summary["Algorithm"].isin(["QGA-Base", "IMQGA-noRefine", "IMQGA"])].to_excel(writer, sheet_name="2_Ablation_Study_30Runs", index=False)
         df_pairwise.to_excel(writer, sheet_name="2b_Pairwise_Wilcoxon_Audit", index=False)
         df_rep.to_excel(writer, sheet_name="3_Representative_Paths", index=False)
