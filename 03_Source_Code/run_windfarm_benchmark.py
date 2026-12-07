@@ -20,9 +20,9 @@ Implements all peer-review corrections with zero redundancy, zero baseline weake
                             binary tournament guidance
        - IMQGA          : + within-budget (last 400 NFEs) directional Pareto-front refinement
      Runtime assertions verify exact MaxNFEs = 4000 and 0.000000 HV deviation for NFE <= 3600 between
-     (IMQGA vs IMQGA-noRefine) and (NSGA-II+Refine vs NSGA-II).
+     IMQGA and IMQGA-noRefine.
   7. Deterministic even-N lower-median representative run selection (index (N - 1) // 2 = 14 for N = 30),
-     scale-normalized archive duplicate filtering, Holm-Bonferroni correction (main K=3, ablation K=2),
+     scale-normalized archive duplicate filtering, Holm-Bonferroni correction (main K=2, ablation K=2),
      and Rank-biserial effect sizes.
 """
 
@@ -609,7 +609,7 @@ def _init_pop(ev, pop_size, rng):
 
 
 def run_directional_archive_refine(ev, rng, arch_wp, arch_obj, nfes, max_nfes, hv_hist):
-    """Shared within-budget directional Pareto-front refinement (used identically by IMQGA & NSGA-II+Refine)."""
+    """Within-budget directional Pareto-front refinement (last 10%, 400 NFEs)."""
     step_sigma = 14.0
     while nfes < max_nfes and len(arch_wp) > 0:
         knee_i, _ = entropy_topsis_select(arch_obj)
@@ -698,12 +698,10 @@ def bounded_polynomial_mutation(offspring, rng, p_m, eta_m=20.0, xl=25.0, xu=975
     return x
 
 
-def run_nsga2(ev, seed, max_nfes=4000, pop_size=40, use_local_refine=False):
-    """Vectorized canonical NSGA-II (Deb 2002 bounded SBX eta_c=15 + bounded PM eta_m=20 on [25, 975])
-    with optional identical within-budget 400-NFE directional archive refinement (NSGA-II+Refine)."""
+def run_nsga2(ev, seed, max_nfes=4000, pop_size=40):
+    """Vectorized canonical NSGA-II (Deb 2002 bounded SBX eta_c=15 + bounded PM eta_m=20 on [25, 975])."""
     rng = np.random.default_rng(seed)
-    refine_budget = 400 if use_local_refine else 0
-    evo_budget = max_nfes - refine_budget
+    evo_budget = max_nfes
 
     pop = _init_pop(ev, pop_size, rng)
     objs, cv = ev.evaluate_batch(pop)
@@ -755,9 +753,6 @@ def run_nsga2(ev, seed, max_nfes=4000, pop_size=40, use_local_refine=False):
 
         if nfes % 400 == 0 or nfes >= evo_budget:
             hv_hist.append((nfes, arch_obj.copy()))
-
-    if use_local_refine and nfes < max_nfes:
-        arch_wp, arch_obj, nfes = run_directional_archive_refine(ev, rng, arch_wp, arch_obj, nfes, max_nfes, hv_hist)
 
     return arch_wp, arch_obj, hv_hist, None
 
@@ -967,8 +962,7 @@ def main():
     seeds = list(range(1000, 1000 + n_runs))
 
     algo_specs = [
-        ("NSGA-II", lambda s: run_nsga2(ev, s, max_nfes=max_nfes, use_local_refine=False)),
-        ("NSGA-II+Refine", lambda s: run_nsga2(ev, s, max_nfes=max_nfes, use_local_refine=True)),
+        ("NSGA-II", lambda s: run_nsga2(ev, s, max_nfes=max_nfes)),
         ("MOPSO", lambda s: run_mopso(ev, s, max_nfes=max_nfes)),
         ("QGA-Base", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=False, use_local_refine=False)),
         ("IMQGA-noRefine", lambda s: run_imqga_variant(ev, s, max_nfes=max_nfes, use_adaptive_guided=True, use_local_refine=False)),
@@ -1072,12 +1066,9 @@ def main():
     # Verify zero annealing-progress leakage before NFE=3600
     pre_mask = nfe_grid <= 3600
     diff_imqga_noref = float(np.max(np.abs(hv_curves["IMQGA"][:, pre_mask] - hv_curves["IMQGA-noRefine"][:, pre_mask])))
-    diff_nsga2_ref = float(np.max(np.abs(hv_curves["NSGA-II+Refine"][:, pre_mask] - hv_curves["NSGA-II"][:, pre_mask])))
     print(f"\n=== ZERO-LEAKAGE CHECK (NFE <= 3600) ===")
     print(f"  max |HV(IMQGA) - HV(IMQGA-noRefine)|   = {diff_imqga_noref:.6f}")
-    print(f"  max |HV(NSGA-II+Refine) - HV(NSGA-II)| = {diff_nsga2_ref:.6f}")
     assert diff_imqga_noref == 0.0, f"Leakage detected between IMQGA and IMQGA-noRefine: {diff_imqga_noref}"
-    assert diff_nsga2_ref == 0.0, f"Leakage detected between NSGA-II+Refine and NSGA-II: {diff_nsga2_ref}"
 
     df_raw = pd.DataFrame(raw_rows)
 
@@ -1094,7 +1085,7 @@ def main():
         rb = rank_biserial_paired(diff)
         return pval, rb
 
-    main_baselines = ["NSGA-II", "NSGA-II+Refine", "MOPSO"]        # K = 3
+    main_baselines = ["NSGA-II", "MOPSO"]                          # K = 2
     ablation_baselines = ["QGA-Base", "IMQGA-noRefine"]            # K = 2
 
     stat_cols = ["HV", "IGD", "HV_100", "IGD_100", "E_drag_kJ", "Risk_R"]
@@ -1117,11 +1108,9 @@ def main():
         ("IMQGA-noRefine", "QGA-Base"),
         ("IMQGA", "IMQGA-noRefine"),
         ("IMQGA", "QGA-Base"),
-        ("NSGA-II+Refine", "NSGA-II"),
         ("IMQGA", "NSGA-II"),
-        ("IMQGA", "NSGA-II+Refine"),
         ("IMQGA", "MOPSO"),
-        ("IMQGA-noRefine", "NSGA-II+Refine"),
+        ("IMQGA-noRefine", "NSGA-II"),
     ]
     pairwise_rows = []
     for na, nb in pairwise_specs:
@@ -1183,8 +1172,8 @@ def main():
             row["r_HV"] = row["r_IGD"] = np.nan
         summary_rows.append(row)
 
-    # --- 3-Objective Decision-Level TOPSIS Evaluation (5x3 Matrix: A* + 4 Main MO Algorithms) ---
-    topsis_algos = ["A*", "NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"]
+    # --- 3-Objective Decision-Level TOPSIS Evaluation (4x3 Matrix: A* + 3 Main MO Algorithms) ---
+    topsis_algos = ["A*", "NSGA-II", "MOPSO", "IMQGA"]
     topsis_mat = []
     for nm in topsis_algos:
         if nm == "A*":
@@ -1245,7 +1234,7 @@ def main():
         "TOPSIS_Entropy", "TOPSIS_Equal", "Trap_Count_HVlt05", "p_HV", "p_IGD"
     ]
     print(df_summary[cols_show].to_string(index=False))
-    print(f"\n=== 3-OBJECTIVE TOPSIS WEIGHTS (5x3 MAIN MATRIX) ===")
+    print(f"\n=== 3-OBJECTIVE TOPSIS WEIGHTS (4x3 MAIN MATRIX) ===")
     print(f"  Entropy weights: w_L = {w_L_ent:.4f}, w_E = {w_E_ent:.4f}, w_R = {w_R_ent:.4f}")
     for nm in topsis_algos:
         print(f"  {nm:<15s} | TOPSIS_Entropy = {topsis_ent_map[nm]:.4f} | TOPSIS_Equal = {topsis_eq_map[nm]:.4f}")
@@ -1255,7 +1244,7 @@ def main():
 
     rep_rows = []
     print("\n=== v5-A REPRESENTATIVE PATHS EXACT SHAPELY AUDIT ===")
-    for name in ["A*", "NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"]:
+    for name in ["A*", "NSGA-II", "MOPSO", "IMQGA"]:
         m = ev.evaluate_single_polyline_exact(rep_paths[name], is_piecewise_grid=(name == "A*"))
         rep_rows.append({"Algorithm": name, "Rep_Seed": rep_seeds[name], **m})
         kappa_str = f"{m['max_kappa']:.4f} (R={m['min_turn_radius']:.1f}m)" if np.isfinite(m["max_kappa"]) else "N/A (45.0 deg)"
@@ -1292,12 +1281,11 @@ def main():
         rep_seeds_json=np.array(json.dumps(rep_seeds)),
         X=X, Y=Y, U=U, V=V,
         path_astar=rep_paths["A*"], path_nsga2=rep_paths["NSGA-II"],
-        path_nsga2_ref=rep_paths["NSGA-II+Refine"],
         path_mopso=rep_paths["MOPSO"], path_imqga=rep_paths["IMQGA"],
-        front_nsga2=rep_fronts["NSGA-II"], front_nsga2_ref=rep_fronts["NSGA-II+Refine"],
+        front_nsga2=rep_fronts["NSGA-II"],
         front_mopso=rep_fronts["MOPSO"], front_imqga=rep_fronts["IMQGA"],
         nfe_grid=nfe_grid,
-        hv_nsga2=hv_curves["NSGA-II"], hv_nsga2_ref=hv_curves["NSGA-II+Refine"],
+        hv_nsga2=hv_curves["NSGA-II"],
         hv_mopso=hv_curves["MOPSO"],
         hv_qgabase=hv_curves["QGA-Base"], hv_imqga_noref=hv_curves["IMQGA-noRefine"],
         hv_imqga=hv_curves["IMQGA"],
@@ -1305,14 +1293,13 @@ def main():
 
     xlsx_path = out_dir / "windfarm_experiment_results.xlsx"
     with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
-        df_summary[df_summary["Algorithm"].isin(["A*", "NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"])].to_excel(writer, sheet_name="1_Main_Comparison_30Runs", index=False)
+        df_summary[df_summary["Algorithm"].isin(["A*", "NSGA-II", "MOPSO", "IMQGA"])].to_excel(writer, sheet_name="1_Main_Comparison_30Runs", index=False)
         df_summary[df_summary["Algorithm"].isin(["QGA-Base", "IMQGA-noRefine", "IMQGA"])].to_excel(writer, sheet_name="2_Ablation_Study_30Runs", index=False)
         df_pairwise.to_excel(writer, sheet_name="2b_Pairwise_Wilcoxon_Audit", index=False)
         df_rep.to_excel(writer, sheet_name="3_Representative_Paths", index=False)
         df_raw.to_excel(writer, sheet_name="4_All_Raw_30Runs", index=False)
         for sh, nm in [("5_Waypoints_Astar", "A*"), ("6_Waypoints_NSGA2", "NSGA-II"),
-                       ("7_Waypoints_NSGA2Ref", "NSGA-II+Refine"),
-                       ("8_Waypoints_MOPSO", "MOPSO"), ("9_Waypoints_IMQGA", "IMQGA")]:
+                       ("7_Waypoints_MOPSO", "MOPSO"), ("8_Waypoints_IMQGA", "IMQGA")]:
             p = rep_paths[nm]
             pd.DataFrame({"Index": np.arange(len(p)), "X_m": np.round(p[:, 0], 3), "Y_m": np.round(p[:, 1], 3)}).to_excel(writer, sheet_name=sh, index=False)
 

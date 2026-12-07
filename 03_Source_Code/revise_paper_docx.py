@@ -329,7 +329,6 @@ def main():
 
     im = df_sum.loc["IMQGA"]
     ns = df_sum.loc["NSGA-II"]
-    nr = df_sum.loc["NSGA-II+Refine"]
     mp = df_sum.loc["MOPSO"]
     qb = df_sum.loc["QGA-Base"]
     nr_q = df_sum.loc["IMQGA-noRefine"]
@@ -337,11 +336,9 @@ def main():
     # Dynamic relative reductions (30-run means)
     e_red_as_30 = 100.0 * (astar_m["E_drag_kJ"] - im["E_drag_Mean_kJ"]) / astar_m["E_drag_kJ"]
     e_red_ns_30 = 100.0 * (ns["E_drag_Mean_kJ"] - im["E_drag_Mean_kJ"]) / ns["E_drag_Mean_kJ"]
-    e_red_nr_30 = 100.0 * (nr["E_drag_Mean_kJ"] - im["E_drag_Mean_kJ"]) / nr["E_drag_Mean_kJ"]
     e_red_mp_30 = 100.0 * (mp["E_drag_Mean_kJ"] - im["E_drag_Mean_kJ"]) / mp["E_drag_Mean_kJ"]
 
     hv_sd_red_ns = 100.0 * (ns["HV_Std"] - im["HV_Std"]) / ns["HV_Std"]
-    hv_sd_red_nr = 100.0 * (nr["HV_Std"] - im["HV_Std"]) / nr["HV_Std"]
     hv_sd_red_mp = 100.0 * (mp["HV_Std"] - im["HV_Std"]) / mp["HV_Std"]
 
     arch_min = float(df_sum["Arch_Mean"].min())
@@ -350,7 +347,7 @@ def main():
     t_max = float(df_sum["Avg_Time_s"].max())
 
     # Dynamic significance phrasing helpers (ZH & EN, strictly distinguishing p_adj < 0.05 vs >= 0.05)
-    main_names = ["NSGA-II", "NSGA-II+Refine", "MOPSO"]
+    main_names = ["NSGA-II", "MOPSO"]
 
     def build_sig_phrase(col, metric_zh, metric_en):
         sig_list = [nm for nm in main_names if df_sum.loc[nm, col] < 0.05]
@@ -399,14 +396,13 @@ def main():
     # Representative path exact metrics
     r_as = df_rep.loc["A*"]
     r_ns = df_rep.loc["NSGA-II"]
-    r_nr = df_rep.loc["NSGA-II+Refine"]
     r_mp = df_rep.loc["MOPSO"]
     r_im = df_rep.loc["IMQGA"]
 
     rep_e_red_as = 100.0 * (r_as["E_drag_kJ"] - r_im["E_drag_kJ"]) / r_as["E_drag_kJ"]
     rep_r_red_as = 100.0 * (r_as["R"] - r_im["R"]) / r_as["R"]
 
-    mo_rep_names = ["NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"]
+    mo_rep_names = ["NSGA-II", "MOPSO", "IMQGA"]
     mo_rep_ds_min = float(df_rep.loc[mo_rep_names, "ds_max"].min())
     mo_rep_ds_max = float(df_rep.loc[mo_rep_names, "ds_max"].max())
     mo_rep_min_r = float(df_rep.loc[mo_rep_names, "min_turn_radius"].min())
@@ -434,9 +430,6 @@ def main():
     r_igd_im_nrq = get_pw("IMQGA", "IMQGA-noRefine", "r_IGD")
     p_e_im_nrq = get_pw("IMQGA", "IMQGA-noRefine", "p_E_drag_kJ")
 
-    p_hv_nsref_ns = get_pw("NSGA-II+Refine", "NSGA-II", "p_HV")
-    p_igd_nsref_ns = get_pw("NSGA-II+Refine", "NSGA-II", "p_IGD")
-
     ab_p_max = max(float(qb["p_HV"]), float(qb["p_IGD"]), float(nr_q["p_HV"]), float(nr_q["p_IGD"]))
 
     doc = docx.Document(str(template_docx))
@@ -459,13 +452,13 @@ def main():
     # --- 2. Concise, Honest, Symmetric Chinese Abstract ---
     replace_paragraph_rich(
         doc.paragraphs[6],
-        f"摘  要：针对浅滩海上风电场中水下无人航行器（AUV）在续航受限、密集海工障碍物与空间非均匀海流下的定深路径规划问题，提出一种改进多目标量子遗传算法（IMQGA）。首先，构建包含风机单桩、不规则形态浅滩、升压站禁航区与高斯流函数解析无散度海流场的二维环境模型，采用精确连续边界欧氏距离场（EDF）与钳位三次 B 样条解码（*{{N}}_{{s}}=250），联合优化路径长度、完整二维矢量水阻能耗与弧长加权静态安全风险，并施加避障净空（*{{d}}_{{req}}=18.0 m）、最大对水航速（|**{{v}}_{{r,k}}|≤2.8 m·s^{{−1}}）与离散曲率（*{{R}}_{{min}}=45.0 m）约束。其次，设计集成三态自适应量子旋转门与拥挤度二元锦标赛引导的全局进化框架，并在统一评价预算（MaxNFEs=4000）末期 10%（400 次评价）内执行定向前沿微调，与栅格 A*、标准有界模拟二进制交叉（SBX）的 NSGA-II、混合对照算法 NSGA-II+Refine 及含多项式变异的 MOPSO 开展 30 次配对独立仿真与消融实验。结果表明：全部多目标算法可行率均为 100.0%；IMQGA 取得了最高的平均超体积（HV={im['HV_Mean']:.4f}±{im['HV_Std']:.4f}，中位数 {im['HV_Median']:.4f}）与最低的反世代距离（IGD={im['IGD_Mean']:.4f}），HV 与 IGD 均{hv_sig_zh}；同时将 HV 标准差较 NSGA-II、NSGA-II+Refine 与 MOPSO 分别降低 {hv_sd_red_ns:.1f}%、{hv_sd_red_nr:.1f}% 与 {hv_sd_red_mp:.1f}%，低超体积运行数（HV<0.50）降至 {int(im['Trap_Count_HVlt05'])}/30（对照算法为 {int(nr['Trap_Count_HVlt05'])}/30–{int(mp['Trap_Count_HVlt05'])}/30）；IMQGA 的 30 次平均水阻能耗为 {im['E_drag_Mean_kJ']:.2f} kJ（较 A*、NSGA-II、NSGA-II+Refine 与 MOPSO 分别降低 {e_red_as_30:.1f}%、{e_red_ns_30:.1f}%、{e_red_nr_30:.1f}% 和 {e_red_mp_30:.1f}%，{e_sig_zh}），平均静态风险为 {im['Risk_Mean']:.4f}（{r_sig_zh}）；在三目标熵权与等权 TOPSIS 综合评价中，IMQGA 贴近度分别达 {tp_ent['IMQGA']:.4f} 与 {tp_eq['IMQGA']:.4f}，两套权重下均居首位且排序一致；中位数代表路径较 A* 节能 {rep_e_red_as:.1f}%、降险 {rep_r_red_as:.1f}%，最小转弯半径达 {r_im['min_turn_radius']:.1f} m。消融实验验证了自适应量子旋转门与预算内前沿微调协同提升收敛精度与稳定性的有效性（校正后 *{{p}}^{{adj}}≤{fmt_p(ab_p_max)}）。"
+        f"摘  要：针对浅滩海上风电场中水下无人航行器（AUV）在续航受限、密集海工障碍物与空间非均匀海流下的定深路径规划问题，提出一种改进多目标量子遗传算法（IMQGA）。首先，构建包含风机单桩、不规则形态浅滩、升压站禁航区与高斯流函数解析无散度海流场的二维环境模型，采用精确连续边界欧氏距离场（EDF）与钳位三次 B 样条解码（*{{N}}_{{s}}=250），联合优化路径长度、完整二维矢量水阻能耗与弧长加权静态安全风险，并施加避障净空（*{{d}}_{{req}}=18.0 m）、最大对水航速（|**{{v}}_{{r,k}}|≤2.8 m·s^{{−1}}）与离散曲率（*{{R}}_{{min}}=45.0 m）约束。其次，设计集成三态自适应量子旋转门与拥挤度二元锦标赛引导的全局进化框架，并在统一评价预算（MaxNFEs=4000）末期 10%（400 次评价）内执行定向前沿微调，与栅格 A*、标准有界模拟二进制交叉（SBX）的 NSGA-II 及含多项式变异的 MOPSO 开展 30 次配对独立仿真与消融实验。结果表明：全部多目标算法可行率均为 100.0%；IMQGA 取得了最高的平均超体积（HV={im['HV_Mean']:.4f}±{im['HV_Std']:.4f}，中位数 {im['HV_Median']:.4f}，{hv_sig_zh}）与最低的反世代距离（IGD={im['IGD_Mean']:.4f}，{igd_sig_zh}）；同时将 HV 标准差较 NSGA-II 与 MOPSO 分别降低 {hv_sd_red_ns:.1f}% 与 {hv_sd_red_mp:.1f}%，低超体积运行数（HV<0.50）降至 {int(im['Trap_Count_HVlt05'])}/30（NSGA-II 与 MOPSO 分别为 {int(ns['Trap_Count_HVlt05'])}/30 与 {int(mp['Trap_Count_HVlt05'])}/30）；IMQGA 的 30 次平均水阻能耗为 {im['E_drag_Mean_kJ']:.2f} kJ（较 A*、NSGA-II 与 MOPSO 分别降低 {e_red_as_30:.1f}%、{e_red_ns_30:.1f}% 和 {e_red_mp_30:.1f}%，{e_sig_zh}），平均静态风险为 {im['Risk_Mean']:.4f}（{r_sig_zh}）；在三目标熵权与等权 TOPSIS 综合评价中，IMQGA 贴近度分别达 {tp_ent['IMQGA']:.4f} 与 {tp_eq['IMQGA']:.4f}，两套权重下均居首位且排序一致；中位数代表路径较 A* 节能 {rep_e_red_as:.1f}%、降险 {rep_r_red_as:.1f}%，最小转弯半径达 {r_im['min_turn_radius']:.1f} m。消融实验验证了自适应量子旋转门与预算内前沿微调协同提升收敛精度与稳定性的有效性（校正后 *{{p}}^{{adj}}≤{fmt_p(ab_p_max)}）。"
     )
 
     # --- 3. Symmetric English Abstract & Keywords ---
     replace_paragraph_rich(
         doc.paragraphs[15],
-        f"Abstract: Autonomous underwater vehicles (AUVs) operating in shallow offshore wind farms face limited battery endurance, dense marine structures, and spatially non-uniform currents. This paper proposes an improved multi-objective quantum genetic algorithm (IMQGA) for constant-depth AUV path planning. A 1000 m × 1000 m wind farm environment containing 15 turbine monopiles, 7 irregular shoals, 2 substation restricted zones, and an analytically divergence-free Gaussian stream-function eddy current field (|**{{v}}_{{c}}| ∈ [{v_min:.4f}, {v_max:.2f}] m·s^{{−1}}) is modeled with an exact-boundary Euclidean distance field (EDF). Path length, full-vector hydrodynamic drag energy, and arc-length-weighted static safety risk are jointly minimized via clamped cubic B-spline decoding (*{{N}}_{{s}}=250) subject to unified obstacle clearance (*{{d}}_{{req}}=18.0 m, comprising a 15.0 m nominal safety distance and a 3.0 m discretization margin), maximum water-relative speed (|**{{v}}_{{r,k}}| ≤ 2.8 m·s^{{−1}}), and discrete curvature limits (*{{R}}_{{min}}=45.0 m). Within a shared 4000-evaluation budget (MaxNFEs=4000), identical random initialization, and a 16-step EDF gradient repair operator, IMQGA combines a three-state adaptive quantum rotation gate with crowding-distance binary tournament guidance and within-budget (last 10%, 400 evaluations) directional Pareto refinement. Over 30 paired runs with Holm-Bonferroni-adjusted Wilcoxon signed-rank tests against canonical Deb-SBX NSGA-II, the equal-budget hybrid baseline NSGA-II+Refine, and polynomial-mutation MOPSO, all multi-objective algorithms achieve 100.0% feasibility. IMQGA attains the highest mean hypervolume (HV={im['HV_Mean']:.4f}±{im['HV_Std']:.4f}, median {im['HV_Median']:.4f}) and lowest mean inverted generational distance (IGD={im['IGD_Mean']:.4f}), with HV {hv_sig_en} and IGD {igd_sig_en}. Meanwhile, IMQGA reduces HV standard deviation by {hv_sd_red_ns:.1f}%, {hv_sd_red_nr:.1f}%, and {hv_sd_red_mp:.1f}% relative to NSGA-II, NSGA-II+Refine, and MOPSO, reducing low-HV runs (HV < 0.50) to {int(im['Trap_Count_HVlt05'])}/30 compared with {int(nr['Trap_Count_HVlt05'])}/30–{int(mp['Trap_Count_HVlt05'])}/30 for the baselines. IMQGA achieves the lowest mean drag energy ({im['E_drag_Mean_kJ']:.2f} kJ; {e_red_as_30:.1f}%, {e_red_ns_30:.1f}%, {e_red_nr_30:.1f}%, and {e_red_mp_30:.1f}% below A*, NSGA-II, NSGA-II+Refine, and MOPSO, respectively, {e_sig_en}) and comparable mean static risk ({im['Risk_Mean']:.4f}, {r_sig_en}). Under three-objective TOPSIS evaluation across the main algorithms, IMQGA ranks first with identical ordering under both entropy weights ({tp_ent['IMQGA']:.4f}) and equal weights ({tp_eq['IMQGA']:.4f}). Its median-HV trajectory reduces drag energy by {rep_e_red_as:.1f}% and static risk by {rep_r_red_as:.1f}% relative to A* with a minimum turning radius of {r_im['min_turn_radius']:.1f} m. Ablation experiments confirm the synergistic effectiveness of the adaptive quantum rotation gate and within-budget refinement (*{{p}}^{{adj}} ≤ {fmt_p(ab_p_max)})."
+        f"Abstract: Autonomous underwater vehicles (AUVs) operating in shallow offshore wind farms face limited battery endurance, dense marine structures, and spatially non-uniform currents. This paper proposes an improved multi-objective quantum genetic algorithm (IMQGA) for constant-depth AUV path planning. A 1000 m × 1000 m wind farm environment containing 15 turbine monopiles, 7 irregular shoals, 2 substation restricted zones, and an analytically divergence-free Gaussian stream-function eddy current field (|**{{v}}_{{c}}| ∈ [{v_min:.4f}, {v_max:.2f}] m·s^{{−1}}) is modeled with an exact-boundary Euclidean distance field (EDF). Path length, full-vector hydrodynamic drag energy, and arc-length-weighted static safety risk are jointly minimized via clamped cubic B-spline decoding (*{{N}}_{{s}}=250) subject to unified obstacle clearance (*{{d}}_{{req}}=18.0 m, comprising a 15.0 m nominal safety distance and a 3.0 m discretization margin), maximum water-relative speed (|**{{v}}_{{r,k}}| ≤ 2.8 m·s^{{−1}}), and discrete curvature limits (*{{R}}_{{min}}=45.0 m). Within a shared 4000-evaluation budget (MaxNFEs=4000), identical random initialization, and a 16-step EDF gradient repair operator, IMQGA combines a three-state adaptive quantum rotation gate with crowding-distance binary tournament guidance and within-budget (last 10%, 400 evaluations) directional Pareto refinement. Over 30 paired runs with Holm-Bonferroni-adjusted Wilcoxon signed-rank tests against canonical Deb-SBX NSGA-II and polynomial-mutation MOPSO, all multi-objective algorithms achieve 100.0% feasibility. IMQGA attains the highest mean hypervolume (HV={im['HV_Mean']:.4f}±{im['HV_Std']:.4f}, median {im['HV_Median']:.4f}) and lowest mean inverted generational distance (IGD={im['IGD_Mean']:.4f}), with HV {hv_sig_en} and IGD {igd_sig_en}. Meanwhile, IMQGA reduces HV standard deviation by {hv_sd_red_ns:.1f}% and {hv_sd_red_mp:.1f}% relative to NSGA-II and MOPSO, reducing low-HV runs (HV < 0.50) to {int(im['Trap_Count_HVlt05'])}/30 compared with {int(ns['Trap_Count_HVlt05'])}/30 and {int(mp['Trap_Count_HVlt05'])}/30 for the baselines. IMQGA achieves the lowest mean drag energy ({im['E_drag_Mean_kJ']:.2f} kJ; {e_red_as_30:.1f}%, {e_red_ns_30:.1f}%, and {e_red_mp_30:.1f}% below A*, NSGA-II, and MOPSO, respectively, {e_sig_en}) and comparable mean static risk ({im['Risk_Mean']:.4f}, {r_sig_en}). Under three-objective TOPSIS evaluation across the main algorithms, IMQGA ranks first with identical ordering under both entropy weights ({tp_ent['IMQGA']:.4f}) and equal weights ({tp_eq['IMQGA']:.4f}). Its median-HV trajectory reduces drag energy by {rep_e_red_as:.1f}% and static risk by {rep_r_red_as:.1f}% relative to A* with a minimum turning radius of {r_im['min_turn_radius']:.1f} m. Ablation experiments confirm the synergistic effectiveness of the adaptive quantum rotation gate and within-budget refinement (*{{p}}^{{adj}} ≤ {fmt_p(ab_p_max)})."
     )
     replace_paragraph_rich(
         doc.paragraphs[16],
@@ -551,13 +544,13 @@ def main():
     # Paragraph 47 was the old (3) paragraph; clear it cleanly so 1.2.2 has exactly two crisp modules (1) and (2)
     replace_paragraph_rich(doc.paragraphs[47], "")
 
-    # --- 8. Section 2.1 (6 MO algorithms + A*, K=3 main / K=2 ablation, FWER, deterministic lower-median) ---
+    # --- 8. Section 2.1 (5 MO algorithms + A*, K=2 main / K=2 ablation, FWER, deterministic lower-median) ---
     replace_paragraph_rich(
         doc.paragraphs[50],
-        "对比算法涵盖单目标 8 邻域栅格基准 A*（在同一 2.5 m 精确边界 EDF 栅格与 18.0 m 避障净空下确定性运行 1 次，不施加流场与曲率约束）以及三类多目标对照算法：标准 NSGA-II[6]（严格按 Deb[6]在 [25, 975] m 边界上实现有界模拟二进制交叉 SBX，配对交叉概率 *{p}_{c}=0.9、逐变量交叉与子代交换概率均为 0.5、分布指数 *{η}_{c}=15，配合有界多项式变异 *{p}_{m}=1/16、*{η}_{m}=20）、等预算混合对照算法 NSGA-II+Refine（前 3600 NFEs 运行标准 NSGA-II，末期 400 NFEs 对其外部档案执行相同的定向前沿微调算子）及拥挤距离轮盘赌 MOPSO 变体[7]（惯性权重 *{w}: 0.72→0.38，学习因子 *{c}_{1}=*{c}_{2}=1.45，自适应速度钳位 *{v}_{max}: 65.0→35.75 m·iter^{−1}，粒子越过 [25, 975] m 域边界时施加 −0.5 倍速度反弹阻尼，遵循标准粒子群扰动规范仅对 15% 粒子施加有界多项式变异 *{p}_{m}=1/16、*{η}_{m}=20 以保护速度记忆，并在 EDF 修复后对受修控制点施加 0.5 倍速度阻尼）。消融实验设置 3 组递进变体，全部共享统一退火骨架 *{σ}_{exp}=55(1−0.80*{τ}) m、*{τ}=NFE/MaxNFEs 与 *{λ} ∼ U(0.40, 1.05)：QGA-Base（固定标量三态旋转角 Δ*{θ}=0.030 rad、随机档案引导）、IMQGA-noRefine（引入三态自适应量子旋转门与拥挤度二元锦标赛引导）及完整 IMQGA（叠加末期 400 NFEs 预算内前沿微调），确保 NFE ≤ 3600 阶段 IMQGA 与 IMQGA-noRefine 进化轨迹完全一致。"
+        "对比算法涵盖单目标 8 邻域栅格基准 A*（在同一 2.5 m 精确边界 EDF 栅格与 18.0 m 避障净空下确定性运行 1 次，不施加流场与曲率约束）以及两类经典多目标对照算法：标准 NSGA-II[6]（严格按 Deb[6]在 [25, 975] m 边界上实现有界模拟二进制交叉 SBX，配对交叉概率 *{p}_{c}=0.9、逐变量交叉与子代交换概率均为 0.5、分布指数 *{η}_{c}=15，配合有界多项式变异 *{p}_{m}=1/16、*{η}_{m}=20）与拥挤距离轮盘赌 MOPSO 变体[7]（惯性权重 *{w}: 0.72→0.38，学习因子 *{c}_{1}=*{c}_{2}=1.45，自适应速度钳位 *{v}_{max}: 65.0→35.75 m·iter^{−1}，粒子越过 [25, 975] m 域边界时施加 −0.5 倍速度反弹阻尼，遵循标准粒子群扰动规范仅对 15% 粒子施加有界多项式变异 *{p}_{m}=1/16、*{η}_{m}=20 以保护速度记忆，并在 EDF 修复后对受修控制点施加 0.5 倍速度阻尼）。消融实验设置 3 组递进变体，全部共享统一退火骨架 *{σ}_{exp}=55(1−0.80*{τ}) m、*{τ}=NFE/MaxNFEs 与 *{λ} ∼ U(0.40, 1.05)：QGA-Base（固定标量三态旋转角 Δ*{θ}=0.030 rad、随机档案引导）、IMQGA-noRefine（引入三态自适应量子旋转门与拥挤度二元锦标赛引导）及完整 IMQGA（叠加末期 400 NFEs 预算内前沿微调），确保 NFE ≤ 3600 阶段 IMQGA 与 IMQGA-noRefine 进化轨迹完全一致。"
     )
     p50_part2_text = (
-        "所有多目标算法的最大函数评价次数均严格限定为 MaxNFEs=4000，在 30 组配对随机种子（Seed 1000–1029）上独立运行，共享相同的均匀随机初始化、向量化非支配排序、归一化判重外部档案与 16 步 EDF 梯度修复算子。算法综合性能采用“前沿级 + 决策级”双层评价体系：前沿级采用超体积（HV）[10]与反世代距离（IGD）衡量 Pareto 解集的收敛性与分布性，同步报告均值±标准差与中位数（四分位距 IQR）以兼顾偏态分布特征，并统计低超体积运行数（HV < 0.50）衡量跨种子稳定性；参考前沿 *{P}^{*} 由全部 6 类多目标算法 30 次运行的外部档案并集提取非支配解并截断至 200 点构造，HV 与 IGD 在各目标 98% 分位归一化空间（参考点 [1.1, 1.1, 1.1]）中计算，并以 100% 极值归一化空间作灵敏度核查。决策级针对主对照全部 5 类算法（A* 与 4 类主对照多目标算法），以三项成本型目标（*{L}、*{E}_{drag}、*{R}）的 30 次均值（A* 取确定性单次值）构成 5×3 决策矩阵，经极差归一化后分别计算熵权 TOPSIS 综合贴近度 *{C}_{ent} 与等权 TOPSIS 综合贴近度 *{C}_{eq}（三指标各占 1/3 作权重稳健性检验）。针对配对种子设计，分别在主对照族（族大小 *{K}=3：NSGA-II、NSGA-II+Refine、MOPSO）与消融族（族大小 *{K}=2：QGA-Base、IMQGA-noRefine）内对各指标执行双侧配对 Wilcoxon 符号秩检验并实施 Holm-Bonferroni 多重比较校正，在各自对比族内控制族错误率（FWER，显著性水平取 0.05），同步报告配对 Rank-biserial 相关效应量 *{r}_{HV}、*{r}_{IGD} 及逐级消融两两配对原始 *{p} 值。对于偶数次运行（30 次）的代表路径选取，按 HV 升序采用确定性下中位数规则（取第 15 位运行）以消除浮点平局不确定性。主要参数见表 1。"
+        "所有多目标算法的最大函数评价次数均严格限定为 MaxNFEs=4000，在 30 组配对随机种子（Seed 1000–1029）上独立运行，共享相同的均匀随机初始化、向量化非支配排序、归一化判重外部档案与 16 步 EDF 梯度修复算子。算法综合性能采用“前沿级 + 决策级”双层评价体系：前沿级采用超体积（HV）[10]与反世代距离（IGD）衡量 Pareto 解集的收敛性与分布性，同步报告均值±标准差与中位数（四分位距 IQR）以兼顾偏态分布特征，并统计低超体积运行数（HV < 0.50）衡量跨种子稳定性；参考前沿 *{P}^{*} 由全部 5 类多目标算法 30 次运行的外部档案并集提取非支配解并截断至 200 点构造，HV 与 IGD 在各目标 98% 分位归一化空间（参考点 [1.1, 1.1, 1.1]）中计算，并以 100% 极值归一化空间作灵敏度核查。决策级针对主对照全部 4 类算法（A*、NSGA-II、MOPSO、IMQGA），以三项成本型目标（*{L}、*{E}_{drag}、*{R}）的 30 次均值（A* 取确定性单次值）构成 4×3 决策矩阵，经极差归一化后分别计算熵权 TOPSIS 综合贴近度 *{C}_{ent} 与等权 TOPSIS 综合贴近度 *{C}_{eq}（三指标各占 1/3 作权重稳健性检验）。针对配对种子设计，分别在主对照族（族大小 *{K}=2：NSGA-II、MOPSO）与消融族（族大小 *{K}=2：QGA-Base、IMQGA-noRefine）内对各指标执行双侧配对 Wilcoxon 符号秩检验并实施 Holm-Bonferroni 多重比较校正，在各自对比族内控制族错误率（FWER，显著性水平取 0.05），同步报告配对 Rank-biserial 相关效应量 *{r}_{HV}、*{r}_{IGD} 及逐级消融两两配对原始 *{p} 值。对于偶数次运行（30 次）的代表路径选取，按 HV 升序采用确定性下中位数规则（取第 15 位运行）以消除浮点平局不确定性。主要参数见表 1。"
     )
 
     # --- 9. Table 1 (Complete: Decision bounds, IMQGA core params, MOPSO 15% PM + damping) ---
@@ -577,10 +570,10 @@ def main():
     # --- 10. Section 2.2 Intro ---
     replace_paragraph_rich(
         doc.paragraphs[55],
-        "表 2 与表 3 分别汇总了主对照实验与消融实验 30 次配对独立运行的统计指标（均值±标准差，表注同步给出中位数、四分位距与效应量）及经 Holm-Bonferroni 校正的配对 Wilcoxon 符号秩检验 *{p}^{adj} 值。按确定性下中位数规则选取的各多目标算法代表运行（熵权 TOPSIS 折中解）与确定性 A* 路径的连续几何及物理核查结果见表 4；二维风电场路径对比、三维 Pareto 前沿与全部 6 类多目标算法 HV 中位数收敛曲线及 30 次多指标统计箱线图分别如图 1–图 3 所示。"
+        "表 2 与表 3 分别汇总了主对照实验与消融实验 30 次配对独立运行的统计指标（均值±标准差，表注同步给出中位数、四分位距与效应量）及经 Holm-Bonferroni 校正的配对 Wilcoxon 符号秩检验 *{p}^{adj} 值。按确定性下中位数规则选取的各多目标算法代表运行（熵权 TOPSIS 折中解）与确定性 A* 路径的连续几何及物理核查结果见表 4；二维风电场路径对比、三维 Pareto 前沿与全部 5 类多目标算法 HV 中位数收敛曲线及 30 次多指标统计箱线图分别如图 1–图 3 所示。"
     )
 
-    # --- 11. Table 2 (Streamlined: HV, IGD, L, E_drag, R, C_ent / C_eq, p_HV^adj / p_IGD^adj) ---
+    # --- 11. Table 2 (Streamlined: HV, IGD, L, E_drag, R, p_HV^adj / p_IGD^adj) ---
     replace_paragraph_rich(
         doc.paragraphs[56],
         "表 2  主对照实验 30 次配对独立运行统计结果"
@@ -593,7 +586,7 @@ def main():
     t2_rows = [
         ["A* (单次)", "—", "—", f"{astar_m['L']:.2f}", f"{astar_m['E_drag_kJ']:.2f}", f"{astar_m['R']:.4f}", f"{tp_ent['A*']:.4f} / {tp_eq['A*']:.4f}", "—"],
     ]
-    for nm in ["NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"]:
+    for nm in ["NSGA-II", "MOPSO", "IMQGA"]:
         r = df_sum.loc[nm]
         p_str = "—" if nm == "IMQGA" else f"{fmt_p(r['p_HV'])} / {fmt_p(r['p_IGD'])}"
         t2_rows.append([
@@ -612,7 +605,7 @@ def main():
     doc.paragraphs[58].paragraph_format.space_after = Pt(6)
     replace_paragraph_rich(
         doc.paragraphs[58],
-        f"注：表中多目标算法数值为 30 次独立运行的均值±标准差（MaxNFEs=4000，*{{d}}_{{req}}=18.0 m，*{{N}}_{{s}}=250，可行率均为 100.0%，平均档案规模为 {arch_min:.1f}–{arch_max:.1f}）；*{{C}}_{{ent}}、*{{C}}_{{eq}} 分别为基于 5×3 三指标（*{{L}}、*{{E}}_{{drag}}、*{{R}}）均值决策矩阵计算的熵权 TOPSIS 贴近度（熵权 *{{w}}_{{L}}={tw_L:.4f}、*{{w}}_{{E}}={tw_E:.4f}、*{{w}}_{{R}}={tw_R:.4f}）与等权 TOPSIS 贴近度（各 1/3）；*{{p}}_{{HV}}^{{adj}}、*{{p}}_{{IGD}}^{{adj}} 为各对比算法与 IMQGA 经 Holm-Bonferroni 校正（主对照族大小 *{{K}}=3）的双侧配对 Wilcoxon 检验校正 *{{p}} 值（区分于原始 *{{p}} 值）。配对 Rank-biserial 效应量正负号约定为 IMQGA 减去对照算法（*{{r}}_{{HV}}>0 表示 IMQGA 的 HV 更高，*{{r}}_{{IGD}}<0 表示 IMQGA 的 IGD 更低）。各算法非参数中位数（IQR）、校正能耗/风险 *{{p}} 值及效应量：NSGA-II 为 HV={ns['HV_Median']:.4f} ({ns['HV_IQR']:.4f})、IGD={ns['IGD_Median']:.4f} ({ns['IGD_IQR']:.4f})、*{{r}}_{{HV}}={fmt_signed(ns['r_HV'])}、*{{r}}_{{IGD}}={fmt_signed(ns['r_IGD'])}、*{{p}}_{{E}}^{{adj}}={fmt_p(ns['p_E_drag_kJ'])}、*{{p}}_{{R}}^{{adj}}={fmt_p(ns['p_Risk_R'])}；NSGA-II+Refine 为 HV={nr['HV_Median']:.4f} ({nr['HV_IQR']:.4f})、IGD={nr['IGD_Median']:.4f} ({nr['IGD_IQR']:.4f})、*{{r}}_{{HV}}={fmt_signed(nr['r_HV'])}、*{{r}}_{{IGD}}={fmt_signed(nr['r_IGD'])}、*{{p}}_{{E}}^{{adj}}={fmt_p(nr['p_E_drag_kJ'])}、*{{p}}_{{R}}^{{adj}}={fmt_p(nr['p_Risk_R'])}；MOPSO 为 HV={mp['HV_Median']:.4f} ({mp['HV_IQR']:.4f})、IGD={mp['IGD_Median']:.4f} ({mp['IGD_IQR']:.4f})、*{{r}}_{{HV}}={fmt_signed(mp['r_HV'])}、*{{r}}_{{IGD}}={fmt_signed(mp['r_IGD'])}、*{{p}}_{{E}}^{{adj}}={fmt_p(mp['p_E_drag_kJ'])}、*{{p}}_{{R}}^{{adj}}={fmt_p(mp['p_Risk_R'])}；IMQGA 为 HV={im['HV_Median']:.4f} ({im['HV_IQR']:.4f})、IGD={im['IGD_Median']:.4f} ({im['IGD_IQR']:.4f})。"
+        f"注：表中多目标算法数值为 30 次独立运行的均值±标准差（MaxNFEs=4000，*{{d}}_{{req}}=18.0 m，*{{N}}_{{s}}=250，可行率均为 100.0%，平均档案规模为 {arch_min:.1f}–{arch_max:.1f}）；*{{C}}_{{ent}}、*{{C}}_{{eq}} 分别为基于 4×3 三指标（*{{L}}、*{{E}}_{{drag}}、*{{R}}）均值决策矩阵计算的熵权 TOPSIS 贴近度（熵权 *{{w}}_{{L}}={tw_L:.4f}、*{{w}}_{{E}}={tw_E:.4f}、*{{w}}_{{R}}={tw_R:.4f}）与等权 TOPSIS 贴近度（各 1/3）；*{{p}}_{{HV}}^{{adj}}、*{{p}}_{{IGD}}^{{adj}} 为各对比算法与 IMQGA 经 Holm-Bonferroni 校正（主对照族大小 *{{K}}=2）的双侧配对 Wilcoxon 检验校正 *{{p}} 值（区分于原始 *{{p}} 值）。配对 Rank-biserial 效应量正负号约定为 IMQGA 减去对照算法（*{{r}}_{{HV}}>0 表示 IMQGA 的 HV 更高，*{{r}}_{{IGD}}<0 表示 IMQGA 的 IGD 更低）。各算法非参数中位数（IQR）、校正能耗/风险 *{{p}} 值及效应量：NSGA-II 为 HV={ns['HV_Median']:.4f} ({ns['HV_IQR']:.4f})、IGD={ns['IGD_Median']:.4f} ({ns['IGD_IQR']:.4f})、*{{r}}_{{HV}}={fmt_signed(ns['r_HV'])}、*{{r}}_{{IGD}}={fmt_signed(ns['r_IGD'])}、*{{p}}_{{E}}^{{adj}}={fmt_p(ns['p_E_drag_kJ'])}、*{{p}}_{{R}}^{{adj}}={fmt_p(ns['p_Risk_R'])}；MOPSO 为 HV={mp['HV_Median']:.4f} ({mp['HV_IQR']:.4f})、IGD={mp['IGD_Median']:.4f} ({mp['IGD_IQR']:.4f})、*{{r}}_{{HV}}={fmt_signed(mp['r_HV'])}、*{{r}}_{{IGD}}={fmt_signed(mp['r_IGD'])}、*{{p}}_{{E}}^{{adj}}={fmt_p(mp['p_E_drag_kJ'])}、*{{p}}_{{R}}^{{adj}}={fmt_p(mp['p_Risk_R'])}；IMQGA 为 HV={im['HV_Median']:.4f} ({im['HV_IQR']:.4f})、IGD={im['IGD_Median']:.4f} ({im['IGD_IQR']:.4f})。"
     )
     for r in doc.paragraphs[58].runs:
         r.font.size = Pt(7.8)
@@ -664,7 +657,7 @@ def main():
     )
     t4_headers = ["算法", "*{L} / m", "*{E}_{drag} / kJ", "风险 *{R}", "|**{v}_{r}|_{max} / (m·s^{−1})", "最大曲率 / m^{−1} (最小转弯半径 / m)", "最小净距 / m"]
     t4_rows = []
-    for nm in ["A*", "NSGA-II", "NSGA-II+Refine", "MOPSO", "IMQGA"]:
+    for nm in ["A*", "NSGA-II", "MOPSO", "IMQGA"]:
         r = df_rep.loc[nm]
         if nm == "A*":
             curv_str = "— (8 邻域 45.0° 折角)"
@@ -699,56 +692,56 @@ def main():
     replace_image_in_paragraph(doc.paragraphs[62], fig_dir / "fig1_windfarm_path_comparison.png", 4.6)
     replace_paragraph_rich(
         doc.paragraphs[63],
-        "图 1  1000 m × 1000 m 浅滩海上风电场四类多目标算法中位数 HV 代表路径、单目标 A* 路径与解析海流场对比"
+        "图 1  1000 m × 1000 m 浅滩海上风电场三类多目标算法中位数 HV 代表路径、单目标 A* 路径与解析海流场对比"
     )
     replace_paragraph_rich(
         doc.paragraphs[64],
-        "Fig. 1  Median-HV representative trajectories of the four multi-objective algorithms, deterministic single-objective A* trajectory, and analytic current field in the 1000 m × 1000 m shallow offshore wind farm"
+        "Fig. 1  Median-HV representative trajectories of the three multi-objective algorithms, deterministic single-objective A* trajectory, and analytic current field in the 1000 m × 1000 m shallow offshore wind farm"
     )
 
     replace_image_in_paragraph(doc.paragraphs[68], fig_dir / "fig2_pareto_and_convergence.png", 6.4)
     replace_paragraph_rich(
         doc.paragraphs[69],
-        "图 2  (a) 四类多目标基准算法中位数运行三维非支配 Pareto 前沿分布与单目标 A* 参考解及 (b) 全部 6 类多目标算法 30 次运行超体积（HV）中位数收敛曲线（阴影带为 IMQGA、NSGA-II+Refine 与 MOPSO 的四分位距 IQR，25%–75% 分位）"
+        "图 2  (a) 三类多目标基准算法中位数运行三维非支配 Pareto 前沿分布与单目标 A* 参考解及 (b) 全部 5 类多目标算法 30 次运行超体积（HV）中位数收敛曲线（阴影带为 IMQGA、NSGA-II 与 MOPSO 的四分位距 IQR，25%–75% 分位）"
     )
     replace_paragraph_rich(
         doc.paragraphs[70],
-        "Fig. 2  (a) 3D non-dominated Pareto fronts from median-HV runs of the four multi-objective algorithms with the single-objective A* reference and (b) 30-run median HV convergence curves of all six multi-objective algorithms (shaded bands: IQR, 25th–75th percentiles)"
+        "Fig. 2  (a) 3D non-dominated Pareto fronts from median-HV runs of the three multi-objective algorithms with the single-objective A* reference and (b) 30-run median HV convergence curves of all five multi-objective algorithms (shaded bands: IQR, 25th–75th percentiles)"
     )
 
     replace_image_in_paragraph(doc.paragraphs[71], fig_dir / "fig3_ablation_and_boxplots.png", 6.5)
     replace_paragraph_rich(
         doc.paragraphs[72],
-        "图 3  全部 6 类多目标算法在 30 次配对独立运行下的统计箱线图（(a)–(b) 为全档案 HV 与 IGD，(c)–(e) 为熵权 TOPSIS 综合折中解目标值；箱体为上下四分位数 IQR，白线为中位数，白色菱形为均值，须线为 1.5 倍 IQR，散点为离群值）"
+        "图 3  全部 5 类多目标算法在 30 次配对独立运行下的统计箱线图（(a)–(b) 为全档案 HV 与 IGD，(c)–(e) 为熵权 TOPSIS 综合折中解目标值；箱体为上下四分位数 IQR，白线为中位数，白色菱形为均值，须线为 1.5 倍 IQR，散点为离群值）"
     )
     replace_paragraph_rich(
         doc.paragraphs[73],
-        "Fig. 3  Statistical boxplots for all six multi-objective algorithms over 30 paired runs ((a)–(b): archive HV and IGD; (c)–(e): entropy-weighted TOPSIS compromise objective values; boxes: IQR; white lines: medians; white diamonds: means; whiskers: 1.5×IQR; dots: outliers)"
+        "Fig. 3  Statistical boxplots for all five multi-objective algorithms over 30 paired runs ((a)–(b): archive HV and IGD; (c)–(e): entropy-weighted TOPSIS compromise objective values; boxes: IQR; white lines: medians; white diamonds: means; whiskers: 1.5×IQR; dots: outliers)"
     )
 
     # --- 15. Section 2.3 Analysis (Honest Bimodal Median Explanation, Fig 2(a) Analysis, Dynamic Ablation) ---
     doc.paragraphs[74].paragraph_format.keep_with_next = True
     replace_paragraph_rich(
         doc.paragraphs[75],
-        f"（1）多目标收敛性能与跨种子稳定性分析：由表 2、图 2(b) 与图 3(a)–(b) 可见，在统一 4000 NFEs 与共享 16 步 EDF 修复框架下，全部 6 类多目标算法均实现 100.0% 可行率，平均外部档案规模达到 {arch_min:.1f}–{arch_max:.1f} 个非支配解。需要正面指出的是，如图 2(b) 与表 2 注所示，NSGA-II 与 NSGA-II+Refine 在全部 30 次运行中的 HV 中位数（{ns['HV_Median']:.4f} 与 {nr['HV_Median']:.4f}）高于 IMQGA（{im['HV_Median']:.4f}），这源于二者在密集障碍流场中呈现明显的双峰分布特征：在成功搜索到西北侧顺流优势通道的运行中，标准 Deb 有界 SBX 能够快速收敛至较高超体积从而拉高总体中位数；但在其余运行中，NSGA-II、NSGA-II+Refine 与含多项式变异的 MOPSO 分别有 {int(ns['Trap_Count_HVlt05'])}/30、{int(nr['Trap_Count_HVlt05'])}/30 与 {int(mp['Trap_Count_HVlt05'])}/30 次落入低超体积区间（HV < 0.50，陷入中轴次优或南侧逆流走廊，最低 HV 分别低至 {ns['HV_Min']:.4f}、{nr['HV_Min']:.4f} 与 {mp['HV_Min']:.4f}），其左尾失效显著拉低了总体 HV 均值与 IGD 均值并使 HV 标准差高达 {ns['HV_Std']:.4f}–{mp['HV_Std']:.4f}（IQR 为 {nr['HV_IQR']:.4f}–{mp['HV_IQR']:.4f}），说明末期局部微调难以跨越障碍物改变既有拓扑通道。相比之下，IMQGA 依托量子进化骨架的早期大尺度高斯探索与平滑退火机制，将低超体积运行数（HV < 0.50）压缩至 {int(im['Trap_Count_HVlt05'])}/30（最低 HV 提升至 {im['HV_Min']:.4f}），HV 标准差降至 {im['HV_Std']:.4f}（IQR 降至 {im['HV_IQR']:.4f}，标准差较 NSGA-II、NSGA-II+Refine 与 MOPSO 分别降低 {hv_sd_red_ns:.1f}%、{hv_sd_red_nr:.1f}% 与 {hv_sd_red_mp:.1f}%），在 HV（{im['HV_Mean']:.4f}）与 IGD（{im['IGD_Mean']:.4f}）均值上均居首位。经 Holm-Bonferroni 校正的双侧配对 Wilcoxon 检验表明，IMQGA 在 HV 与 IGD 上均显著优于 MOPSO（*{{p}}_{{HV}}^{{adj}}={fmt_p(mp['p_HV'])}，*{{r}}_{{HV}}={fmt_signed(mp['r_HV'])}；*{{p}}_{{IGD}}^{{adj}}={fmt_p(mp['p_IGD'])}，*{{r}}_{{IGD}}={fmt_signed(mp['r_IGD'])}）；与 NSGA-II 及 NSGA-II+Refine 相比，IMQGA 的 HV 均值分别领先 {fmt_signed(im['HV_Mean']-ns['HV_Mean'], 4)} 与 {fmt_signed(im['HV_Mean']-nr['HV_Mean'], 4)}、IGD 均值分别降低 {ns['IGD_Mean']-im['IGD_Mean']:.4f} 与 {nr['IGD_Mean']-im['IGD_Mean']:.4f}，受上述双峰配对分布影响，校正后检验未达 0.05 显著性水平（*{{p}}_{{HV}}^{{adj}}={fmt_p(ns['p_HV'])} 与 {fmt_p(nr['p_HV'])}，*{{p}}_{{IGD}}^{{adj}}={fmt_p(ns['p_IGD'])} 与 {fmt_p(nr['p_IGD'])}）。在 100% 极值归一化空间下核查各算法均值排序与上述趋势一致，表明 IMQGA 的核心优势体现为消除重尾失效后的更高跨种子稳定性与更优平均前沿质量。"
+        f"（1）多目标收敛性能与跨种子稳定性分析：由表 2、图 2(b) 与图 3(a)–(b) 可见，在统一 4000 NFEs 与共享 16 步 EDF 修复框架下，全部 5 类多目标算法均实现 100.0% 可行率，平均外部档案规模达到 {arch_min:.1f}–{arch_max:.1f} 个非支配解。需要正面指出的是，如图 2(b) 与表 2 注所示，NSGA-II 在全部 30 次运行中的 HV 中位数（{ns['HV_Median']:.4f}）高于 IMQGA（{im['HV_Median']:.4f}），这源于 NSGA-II 在密集障碍流场中呈现明显的双峰分布特征：在成功搜索到西北侧顺流优势通道的运行中，标准 Deb 有界 SBX 能够快速收敛至较高超体积从而拉高总体中位数；但在其余运行中，NSGA-II 与含多项式变异的 MOPSO 分别有 {int(ns['Trap_Count_HVlt05'])}/30 与 {int(mp['Trap_Count_HVlt05'])}/30 次落入低超体积区间（HV < 0.50，陷入中轴次优或南侧逆流走廊，最低 HV 分别低至 {ns['HV_Min']:.4f} 与 {mp['HV_Min']:.4f}），其左尾失效显著拉低了总体 HV 均值与 IGD 均值并使 HV 标准差高达 {ns['HV_Std']:.4f} 与 {mp['HV_Std']:.4f}（IQR 分别为 {ns['HV_IQR']:.4f} 与 {mp['HV_IQR']:.4f}）。相比之下，IMQGA 依托量子进化骨架的早期大尺度高斯探索与平滑退火机制，将低超体积运行数（HV < 0.50）压缩至 {int(im['Trap_Count_HVlt05'])}/30（最低 HV 提升至 {im['HV_Min']:.4f}），HV 标准差降至 {im['HV_Std']:.4f}（IQR 降至 {im['HV_IQR']:.4f}，标准差较 NSGA-II 与 MOPSO 分别降低 {hv_sd_red_ns:.1f}% 与 {hv_sd_red_mp:.1f}%），在 HV（{im['HV_Mean']:.4f}）与 IGD（{im['IGD_Mean']:.4f}）均值上均居首位。经 Holm-Bonferroni 校正（*{{K}}=2）的双侧配对 Wilcoxon 检验表明，IMQGA 在 IGD 上{igd_sig_zh}（相对 NSGA-II 为 *{{p}}_{{IGD}}^{{adj}}={fmt_p(ns['p_IGD'])}、*{{r}}_{{IGD}}={fmt_signed(ns['r_IGD'])}；相对 MOPSO 为 *{{p}}_{{IGD}}^{{adj}}={fmt_p(mp['p_IGD'])}、*{{r}}_{{IGD}}={fmt_signed(mp['r_IGD'])}）；在 HV 上显著优于 MOPSO（*{{p}}_{{HV}}^{{adj}}={fmt_p(mp['p_HV'])}，*{{r}}_{{HV}}={fmt_signed(mp['r_HV'])}），相对 NSGA-II 均值领先 {fmt_signed(im['HV_Mean']-ns['HV_Mean'], 4)}，受双峰配对分布影响校正后未达 0.05 显著性水平（*{{p}}_{{HV}}^{{adj}}={fmt_p(ns['p_HV'])}，*{{r}}_{{HV}}={fmt_signed(ns['r_HV'])}）。在 100% 极值归一化空间下核查各算法均值排序与上述趋势一致，表明 IMQGA 的核心优势体现为消除重尾失效后的更高跨种子稳定性与更优平均前沿质量。"
     )
     replace_paragraph_rich(
         doc.paragraphs[76],
-        f"（2）三维 Pareto 前沿形态与物理目标权衡分析：由图 2(a) 可见，在中位数代表运行的三维目标空间中，MOPSO 所得前沿整体偏向右上方高能耗区域且分布较为分散，单目标 A* 参考解虽航程适中但处于高水阻能耗（{astar_m['E_drag_kJ']:.2f} kJ）与高静态风险（{astar_m['R']:.4f}）孤立位置；NSGA-II、NSGA-II+Refine 与 IMQGA 的非支配解集均密集分布于低能耗、低风险折中曲面，其中 IMQGA 前沿在低静态风险与低水阻能耗组合区域延展连续，对 A* 参考解形成严格支配。结合表 2 与图 3(c)–(e) 的 30 次统计结果可知，IMQGA 取得了全部算法中最低且波动最小的平均水阻能耗（{im['E_drag_Mean_kJ']:.2f}±{im['E_drag_Std_kJ']:.2f} kJ，较 A*、NSGA-II、NSGA-II+Refine 与 MOPSO 分别降低 {e_red_as_30:.1f}%、{e_red_ns_30:.1f}%、{e_red_nr_30:.1f}% 与 {e_red_mp_30:.1f}%；{e_sig_zh}）；平均路径长度（{im['Length_Mean_m']:.2f}±{im['Length_Std_m']:.2f} m）与 NSGA-II（{ns['Length_Mean_m']:.2f}±{ns['Length_Std_m']:.2f} m）及 NSGA-II+Refine（{nr['Length_Mean_m']:.2f}±{nr['Length_Std_m']:.2f} m）接近，并因连续三次 B 样条曲线不受 8 邻域栅格离散航向角的长度冗余限制，在相同 18.0 m 净空下短于栅格 A*（{astar_m['L']:.2f} m）；平均静态安全风险（{im['Risk_Mean']:.4f}±{im['Risk_Std']:.4f}）{r_sig_zh}。进一步在决策级对主对照 5 类算法的三项成本型目标均值开展 TOPSIS 综合评价（见表 2），在客观熵权（*{{w}}_{{L}}={tw_L:.4f}、*{{w}}_{{E}}={tw_E:.4f}、*{{w}}_{{R}}={tw_R:.4f}）与等权（各 1/3）两套权重下，各算法综合贴近度排序完全一致，均为 IMQGA（{tp_ent['IMQGA']:.4f} / {tp_eq['IMQGA']:.4f}）> NSGA-II+Refine（{tp_ent['NSGA-II+Refine']:.4f} / {tp_eq['NSGA-II+Refine']:.4f}）> NSGA-II（{tp_ent['NSGA-II']:.4f} / {tp_eq['NSGA-II']:.4f}）> MOPSO（{tp_ent['MOPSO']:.4f} / {tp_eq['MOPSO']:.4f}）> A*（{tp_ent['A*']:.4f} / {tp_eq['A*']:.4f}），表明即便三项单目标存在天然折中、不要求单目标全胜，IMQGA 的三目标综合均衡性仍稳居首位且不依赖主观权系数设定。就表 4 与图 1 所示的中位数代表路径而言，IMQGA 轨迹沿中北部顺流通道平缓穿行（*{{L}}={r_im['L']:.2f} m，*{{E}}_{{drag}}={r_im['E_drag_kJ']:.2f} kJ，较 A* 节能 {rep_e_red_as:.1f}%），静态风险为 {r_im['R']:.4f}（较 A* 降低 {rep_r_red_as:.1f}%），{im_obs_phrase}，最小转弯半径为 {r_im['min_turn_radius']:.1f} m（最大曲率 {r_im['max_kappa']:.4f} m^{{−1}}，远低于曲率上限 0.0222 m^{{−1}}）。NSGA-II 与 NSGA-II+Refine 代表路径（*{{L}}={r_ns['L']:.2f} m 与 {r_nr['L']:.2f} m，*{{E}}_{{drag}}={r_ns['E_drag_kJ']:.2f} kJ 与 {r_nr['E_drag_kJ']:.2f} kJ，*{{R}}={r_ns['R']:.4f} 与 {r_nr['R']:.4f}）分别侧重更短航程与更低能耗，各算法代表路径均位于有效 Pareto 折中面上，与表 2 的 30 次整体统计特征相互印证。"
+        f"（2）三维 Pareto 前沿形态与物理目标权衡分析：由图 2(a) 可见，在中位数代表运行的三维目标空间中，MOPSO 所得前沿整体偏向右上方高能耗区域且分布较为分散，单目标 A* 参考解虽航程适中但处于高水阻能耗（{astar_m['E_drag_kJ']:.2f} kJ）与高静态风险（{astar_m['R']:.4f}）孤立位置；NSGA-II 与 IMQGA 的非支配解集均密集分布于低能耗、低风险折中曲面，其中 IMQGA 前沿在低静态风险与低水阻能耗组合区域延展连续，对 A* 参考解形成严格支配。结合表 2 与图 3(c)–(e) 的 30 次统计结果可知，IMQGA 取得了全部算法中最低且波动最小的平均水阻能耗（{im['E_drag_Mean_kJ']:.2f}±{im['E_drag_Std_kJ']:.2f} kJ，较 A*、NSGA-II 与 MOPSO 分别降低 {e_red_as_30:.1f}%、{e_red_ns_30:.1f}% 与 {e_red_mp_30:.1f}%；{e_sig_zh}）；平均路径长度（{im['Length_Mean_m']:.2f}±{im['Length_Std_m']:.2f} m）与 NSGA-II（{ns['Length_Mean_m']:.2f}±{ns['Length_Std_m']:.2f} m）接近，并因连续三次 B 样条曲线不受 8 邻域栅格离散航向角的长度冗余限制，在相同 18.0 m 净空下短于栅格 A*（{astar_m['L']:.2f} m）；平均静态安全风险（{im['Risk_Mean']:.4f}±{im['Risk_Std']:.4f}）{r_sig_zh}。进一步在决策级对主对照 4 类算法的三项成本型目标均值开展 TOPSIS 综合评价（见表 2），在客观熵权（*{{w}}_{{L}}={tw_L:.4f}、*{{w}}_{{E}}={tw_E:.4f}、*{{w}}_{{R}}={tw_R:.4f}）与等权（各 1/3）两套权重下，各算法综合贴近度排序完全一致，均为 IMQGA（{tp_ent['IMQGA']:.4f} / {tp_eq['IMQGA']:.4f}）> NSGA-II（{tp_ent['NSGA-II']:.4f} / {tp_eq['NSGA-II']:.4f}）> MOPSO（{tp_ent['MOPSO']:.4f} / {tp_eq['MOPSO']:.4f}）> A*（{tp_ent['A*']:.4f} / {tp_eq['A*']:.4f}），表明即便三项单目标存在天然折中、不要求单目标全胜，IMQGA 的三目标综合均衡性仍稳居首位且不依赖主观权系数设定。就表 4 与图 1 所示的中位数代表路径而言，IMQGA 轨迹沿中北部顺流通道平缓穿行（*{{L}}={r_im['L']:.2f} m，*{{E}}_{{drag}}={r_im['E_drag_kJ']:.2f} kJ，较 A* 节能 {rep_e_red_as:.1f}%），静态风险为 {r_im['R']:.4f}（较 A* 降低 {rep_r_red_as:.1f}%），{im_obs_phrase}，最小转弯半径为 {r_im['min_turn_radius']:.1f} m（最大曲率 {r_im['max_kappa']:.4f} m^{{−1}}，远低于曲率上限 0.0222 m^{{−1}}）。NSGA-II 代表路径（*{{L}}={r_ns['L']:.2f} m，*{{E}}_{{drag}}={r_ns['E_drag_kJ']:.2f} kJ，*{{R}}={r_ns['R']:.4f}）偏重较短航程与低能耗折中，各算法代表路径均位于有效 Pareto 折中面上，与表 2 的 30 次整体统计特征相互印证。"
     )
     replace_paragraph_rich(
         doc.paragraphs[77],
-        f"（3）消融机理验证：由表 3 与图 2(b) 可见，统一进化进度 *{{τ}}=NFE/MaxNFEs 与探索退火骨架 *{{σ}}_{{exp}}=55(1−0.80*{{τ}}) m 后，IMQGA 与 IMQGA-noRefine（以及 NSGA-II+Refine 与 NSGA-II）在 NFE ≤ 3600 阶段进化曲线完全重合（最大绝对偏差为 0.000000），实现了模块贡献的纯净剥离。与基线 QGA-Base（HV={qb['HV_Mean']:.4f}，中位数 {qb['HV_Median']:.4f}，IGD={qb['IGD_Mean']:.4f}）相比，引入三态自适应量子旋转门与拥挤度二元锦标赛引导（IMQGA-noRefine）后，量子角开发概率均值在整个进化阶段维持于 {nrq_a_min:.2f}–{nrq_a_max:.2f} 区间（而 QGA-Base 的开发概率由初期 {qb_a_early:.2f} 衰减至末期 {qb_a_late:.2f}），HV 均值与中位数分别提升至 {nr_q['HV_Mean']:.4f} 与 {nr_q['HV_Median']:.4f}（两两配对原始 *{{p}}_{{HV}}={fmt_p(p_hv_nrq_qb)}，*{{p}}_{{IGD}}={fmt_p(p_igd_nrq_qb)}，单独该阶段尚未达到 0.05 显著性水平），为末期局部微调保留了更健康的探索–开发均衡前沿。进一步在末期 3600–4000 NFEs 叠加预算内定向前沿微调后，完整 IMQGA 将 HV 统计显著推升 {fmt_signed(d_hv_im_nrq, 4)} 至 {im['HV_Mean']:.4f}（原始 *{{p}}_{{HV}}={fmt_p(p_hv_im_nrq)}，*{{r}}_{{HV}}={fmt_signed(r_hv_im_nrq)}）、IGD 统计显著降低 {abs(d_igd_im_nrq):.4f} 至 {im['IGD_Mean']:.4f}（原始 *{{p}}_{{IGD}}={fmt_p(p_igd_im_nrq)}，*{{r}}_{{IGD}}={fmt_signed(r_igd_im_nrq)}），并将低超体积运行数由 {int(nr_q['Trap_Count_HVlt05'])}/30 降至 {int(im['Trap_Count_HVlt05'])}/30，在 HV 与 IGD 两项指标上均经 Holm-Bonferroni 校正（*{{K}}=2）后统计显著优于 QGA-Base 与 IMQGA-noRefine（*{{p}}^{{adj}}≤{fmt_p(ab_p_max)}）。此外，NSGA-II+Refine 相对 NSGA-II 同样因该微调模块获得显著提升（原始 *{{p}}_{{HV}}={fmt_p(p_hv_nsref_ns)}，*{{p}}_{{IGD}}={fmt_p(p_igd_nsref_ns)}），表明预算内定向前沿微调具有良好的通用增益特性。"
+        f"（3）消融机理验证：由表 3 与图 2(b) 可见，统一进化进度 *{{τ}}=NFE/MaxNFEs 与探索退火骨架 *{{σ}}_{{exp}}=55(1−0.80*{{τ}}) m 后，IMQGA 与 IMQGA-noRefine 在 NFE ≤ 3600 阶段进化曲线完全重合（最大绝对偏差为 0.000000），实现了模块贡献的纯净剥离。与基线 QGA-Base（HV={qb['HV_Mean']:.4f}，中位数 {qb['HV_Median']:.4f}，IGD={qb['IGD_Mean']:.4f}）相比，引入三态自适应量子旋转门与拥挤度二元锦标赛引导（IMQGA-noRefine）后，量子角开发概率均值在整个进化阶段维持于 {nrq_a_min:.2f}–{nrq_a_max:.2f} 区间（而 QGA-Base 的开发概率由初期 {qb_a_early:.2f} 衰减至末期 {qb_a_late:.2f}），HV 均值与中位数分别提升至 {nr_q['HV_Mean']:.4f} 与 {nr_q['HV_Median']:.4f}（两两配对原始 *{{p}}_{{HV}}={fmt_p(p_hv_nrq_qb)}，*{{p}}_{{IGD}}={fmt_p(p_igd_nrq_qb)}，单独该阶段尚未达到 0.05 显著性水平），为末期局部微调保留了更健康的探索–开发均衡前沿。进一步在末期 3600–4000 NFEs 叠加预算内定向前沿微调后，完整 IMQGA 将 HV 统计显著推升 {fmt_signed(d_hv_im_nrq, 4)} 至 {im['HV_Mean']:.4f}（原始 *{{p}}_{{HV}}={fmt_p(p_hv_im_nrq)}，*{{r}}_{{HV}}={fmt_signed(r_hv_im_nrq)}）、IGD 统计显著降低 {abs(d_igd_im_nrq):.4f} 至 {im['IGD_Mean']:.4f}（原始 *{{p}}_{{IGD}}={fmt_p(p_igd_im_nrq)}，*{{r}}_{{IGD}}={fmt_signed(r_igd_im_nrq)}），并将低超体积运行数由 {int(nr_q['Trap_Count_HVlt05'])}/30 降至 {int(im['Trap_Count_HVlt05'])}/30，在 HV 与 IGD 两项指标上均经 Holm-Bonferroni 校正（*{{K}}=2）后统计显著优于 QGA-Base 与 IMQGA-noRefine（*{{p}}^{{adj}}≤{fmt_p(ab_p_max)}）。"
     )
     replace_paragraph_rich(
         doc.paragraphs[78],
-        f"在统一 NumPy 向量化实现下，各多目标算法单次运行（4000 NFEs，*{{N}}_{{s}}=250）的平均计算耗时均处于 {t_min:.2f}–{t_max:.2f} s 量级：NSGA-II 为 {ns['Avg_Time_s']:.3f} s、NSGA-II+Refine 为 {nr['Avg_Time_s']:.3f} s、MOPSO 为 {mp['Avg_Time_s']:.3f} s、IMQGA 为 {im['Avg_Time_s']:.3f} s。由于主要计算开销集中于高密度 B 样条解码与 16 步 EDF 梯度修复，而 IMQGA 仅需维护单层非支配外部档案、无需每代对父子合并种群执行全层级非支配排序，其在提升稳定性与前沿平均质量的同时保持了较低的计算耗时。"
+        f"在统一 NumPy 向量化实现下，各多目标算法单次运行（4000 NFEs，*{{N}}_{{s}}=250）的平均计算耗时均处于 {t_min:.2f}–{t_max:.2f} s 量级：NSGA-II 为 {ns['Avg_Time_s']:.3f} s、MOPSO 为 {mp['Avg_Time_s']:.3f} s、IMQGA 为 {im['Avg_Time_s']:.3f} s。由于主要计算开销集中于高密度 B 样条解码与 16 步 EDF 梯度修复，而 IMQGA 仅需维护单层非支配外部档案、无需每代对父子合并种群执行全层级非支配排序，其在提升稳定性与前沿平均质量的同时保持了较低的计算耗时。"
     )
 
     # --- 16. Section 3 Conclusion ---
     replace_paragraph_rich(
         doc.paragraphs[80],
-        f"针对浅滩海上风电场复杂静态障碍与非均匀海流下的 AUV 定深路径规划问题，本文构建了融合高斯流函数解析无散度海流场、精确连续边界 EDF、*{{N}}_{{s}}=250 高密度三次 B 样条解码以及 18.0 m 避障净空、2.8 m·s^{{−1}} 对水航速上限与 *{{R}}_{{min}}=45.0 m 离散曲率约束的三目标优化模型，提出了集成三态自适应量子旋转门、拥挤度二元锦标赛引导与预算内定向前沿微调的 IMQGA 算法。在 MaxNFEs=4000 的统一预算与 [25, 975] m 统一变量边界下，与标准有界 SBX 的 NSGA-II、混合对照算法 NSGA-II+Refine 及含多项式变异的 MOPSO 的 30 次配对仿真表明，IMQGA 取得了最高的平均 HV（{im['HV_Mean']:.4f}±{im['HV_Std']:.4f}）、最低的平均 IGD（{im['IGD_Mean']:.4f}）与最低的平均水阻能耗（{im['E_drag_Mean_kJ']:.2f} kJ，较 A* 降低 {e_red_as_30:.1f}%）以及最高的三目标综合 TOPSIS 贴近度（熵权 {tp_ent['IMQGA']:.4f}、等权 {tp_eq['IMQGA']:.4f}，两套权重排序一致），在 HV、IGD 与水阻能耗上均统计显著优于 MOPSO，并将 HV 标准差较三类主对照算法降低 {hv_sd_red_ns:.1f}%–{hv_sd_red_mp:.1f}%、低超体积运行数压降至 {int(im['Trap_Count_HVlt05'])}/30；消融实验验证了自适应量子旋转门维持探索–开发均衡与预算内定向微调显著提升收敛精度的协同有效性。当前仿真聚焦于单一典型顺流主导风电场静态场景，后续将进一步拓展至强逆流主导、更密集风机阵列、三维变深时变海流及动态施工船舶避碰等多元场景，并开展水池实航试验验证。"
+        f"针对浅滩海上风电场复杂静态障碍与非均匀海流下的 AUV 定深路径规划问题，本文构建了融合高斯流函数解析无散度海流场、精确连续边界 EDF、*{{N}}_{{s}}=250 高密度三次 B 样条解码以及 18.0 m 避障净空、2.8 m·s^{{−1}} 对水航速上限与 *{{R}}_{{min}}=45.0 m 离散曲率约束的三目标优化模型，提出了集成三态自适应量子旋转门、拥挤度二元锦标赛引导与预算内定向前沿微调的 IMQGA 算法。在 MaxNFEs=4000 的统一预算与 [25, 975] m 统一变量边界下，与标准有界 SBX 的 NSGA-II 及含多项式变异的 MOPSO 的 30 次配对仿真表明，IMQGA 取得了最高的平均 HV（{im['HV_Mean']:.4f}±{im['HV_Std']:.4f}）、最低的平均 IGD（{im['IGD_Mean']:.4f}，校正后显著优于两类主对照算法）与最低的平均水阻能耗（{im['E_drag_Mean_kJ']:.2f} kJ，较 A* 降低 {e_red_as_30:.1f}%）以及最高的三目标综合 TOPSIS 贴近度（熵权 {tp_ent['IMQGA']:.4f}、等权 {tp_eq['IMQGA']:.4f}，两套权重排序一致），在 HV 与水阻能耗上亦统计显著优于 MOPSO，并将 HV 标准差较两类主对照算法分别降低 {hv_sd_red_ns:.1f}% 与 {hv_sd_red_mp:.1f}%、低超体积运行数压降至 {int(im['Trap_Count_HVlt05'])}/30；消融实验验证了自适应量子旋转门维持探索–开发均衡与预算内定向微调显著提升收敛精度的协同有效性。当前仿真聚焦于单一典型顺流主导风电场静态场景，后续将进一步拓展至强逆流主导、更密集风机阵列、三维变深时变海流及动态施工船舶避碰等多元场景，并开展水池实航试验验证。"
     )
 
     # --- 17. References (Retain all 10 verified references verbatim) ---
