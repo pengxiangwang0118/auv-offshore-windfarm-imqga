@@ -357,7 +357,7 @@ def build_multi_metric_sig_phrase(df_table, main_names, cols):
     if all(v < 0.05 for v in all_p):
         p_max = max(all_p)
         return (
-            f"均显著优于全部主对照算法（*{ '{p}' }^{{adj}}≤{fmt_p(p_max)}）",
+            f"均显著优于全部主对照算法（*{{p}}^{{adj}}≤{fmt_p(p_max)}）",
             f"significantly outperforming all main baselines across all metrics (*{{p}}^{{adj}} ≤ {fmt_p(p_max)})",
         )
 
@@ -454,7 +454,6 @@ def main():
     hv_sig_zh, hv_sig_en = build_sig_phrase(df_sum, main_names, "p_HV", "{p}", "{p}")
     igd_sig_zh, igd_sig_en = build_sig_phrase(df_sum, main_names, "p_IGD", "{p}", "{p}")
     e_sig_zh, e_sig_en = build_sig_phrase(df_sum, main_names, "p_E_drag_kJ", "{p}", "{p}")
-    s1_trap_sig_zh, s1_trap_sig_en = build_sig_phrase(df_sum, main_names, "p_Trap_McNemar", "{p}_{Trap}", "{p}_{Trap}")
 
     s2_hv_sig_zh, s2_hv_sig_en = build_sig_phrase(df_s2, main_names, "p_HV", "{p}", "{p}")
     s2_igd_sig_zh, s2_igd_sig_en = build_sig_phrase(df_s2, main_names, "p_IGD", "{p}", "{p}")
@@ -550,7 +549,7 @@ def main():
 
     if ab_s2_qbr_sig:
         ab_abs_zh = (
-            f"双工况消融表明微调主导精度提升（*{{p}}^{{adj}}≤{fmt_p(ab_ref_p_max)}），旋转门在 S2 下显显著增益（*{{p}}_{{HV}}={fmt_p(s2_p_hv_im_qbr)}）"
+            f"双工况消融表明微调主导精度提升（*{{p}}^{{adj}}≤{fmt_p(ab_ref_p_max)}），旋转门在 S2 下显著增益（*{{p}}_{{HV}}={fmt_p(s2_p_hv_im_qbr)}）"
         )
         ab_abs_en = (
             f"2×2 ablations confirm that refinement drives Pareto accuracy (*{{p}}^{{adj}} ≤ {fmt_p(ab_ref_p_max)}) "
@@ -837,7 +836,7 @@ def main():
     replace_image_in_paragraph(doc.paragraphs[62], fig_dir / "fig1_windfarm_path_comparison.png", 4.6)
     replace_paragraph_rich(
         doc.paragraphs[63],
-        "图 1  1000 m × 1000 m 浅滩海上风电场三类多目标算法中位数 HV 代表路径、单目标 A* 路径与解析海流场对比（图中灰色虚线为 15.0 m 名义安全边界 *{d}_{safe}，各算法规划阶段统一执行 18.0 m 硬约束净空 *{d}_{req}）"
+        "图 1  1000 m × 1000 m 浅滩海上风电场三类多目标算法中位数 HV 代表路径、单目标 A* 路径与解析海流场对比（图中灰色点线为 15.0 m 名义安全边界 *{d}_{safe}，各算法规划阶段统一执行 18.0 m 硬约束净空 *{d}_{req}）"
     )
     replace_paragraph_rich(
         doc.paragraphs[64],

@@ -1,6 +1,6 @@
 """
 Publication-Grade Figure Suite for Shallow Offshore Wind Farm Multi-Objective
-Path Planning Benchmark (v5-B).
+Path Planning Benchmark (v5-C).
 Strictly decoupled & 100% relative paths: reads exclusively from
 ../02_Experiment_Data/windfarm_experiment_data.npz and windfarm_results_30runs.csv,
 and writes the three primary figures to ../01_Paper_Figures/:
@@ -416,7 +416,7 @@ def main():
     plot_fig1(data, out_dir)
     plot_fig2(data, out_dir)
     plot_fig3(df_raw, data, out_dir)
-    print(f"Successfully generated v5-B Fig 1, Fig 2, Fig 3 in {out_dir}")
+    print(f"Successfully generated v5-C Fig 1, Fig 2, Fig 3 in {out_dir}")
 
 
 if __name__ == "__main__":
